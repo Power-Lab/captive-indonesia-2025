@@ -123,6 +123,15 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         set_upper_bound(vIP_NEW_E_CAP[g], Float64(inputs.opts["ip_battery_max_mwh"]))
     end
 
+    # storage power/energy link (v1: none; see model_options.jl)
+    dur = Float64(opts["storage_min_duration_h"])
+    if dur > 0
+        @constraint(CE, cStorDuration[g in inputs.STOR], dur * vCAP[g] <= vE_CAP[g])
+        @constraint(CE, cIPStorDuration[g in inputs.IP_STOR], dur * vIP_CAP[g] <= vIP_E_CAP[g])
+        @constraint(CE, cStorNoDump[t in inputs.T, g in inputs.STOR], vCHARGE[t,g] + vGEN[t,g] <= vCAP[g])
+        @constraint(CE, cIPStorNoDump[t in inputs.T, g in inputs.IP_STOR], vIP_CHARGE[t,g] + vIP_GEN[t,g] <= vIP_CAP[g])
+    end
+
     # S3b step 2: imports fixed to the schedule parks chose at the tariff
     if Grid && fixed_imports !== nothing
         size(fixed_imports) == (length(inputs.T), length(inputs.IP)) ||

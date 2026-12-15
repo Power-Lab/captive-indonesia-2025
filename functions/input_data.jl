@@ -50,10 +50,18 @@ function annualize_costs!(df::DataFrame, opts)
     df.CRF = f
     df.Lifetime_used_yr = life
     df.WACC_used = r
+    # capex sensitivity: by technology name, or "re" (renewables) / "storage"
+    is_stor = "STOR" in names(df) ? coalesce.(df.STOR, 0) .>= 1 : falses(n)
+    cmult = ones(Float64, n)
+    for (k, m) in opts["capex_multiplier"]
+        key = lowercase(String(k))
+        sel = key == "re" ? (is_re .& .!is_stor) : key == "storage" ? is_stor : lowercase.(tech) .== key
+        cmult[sel] .*= Float64(m)
+    end
     for (col, keep) in (("Inv_Cost_per_MWyr", "Inv_Cost_Overnight_per_MW"),
                         ("Inv_Cost_per_MWhyr", "Inv_Cost_Overnight_per_MWh"))
         col in names(df) || continue
-        overnight = Float64.(coalesce.(df[!, col], 0.0))
+        overnight = Float64.(coalesce.(df[!, col], 0.0)) .* cmult
         df[!, keep] = overnight
         df[!, col] = opts["annualize_capex"] ? overnight .* f : overnight
     end
@@ -209,6 +217,7 @@ function input_data(filepath; opts = resolve_options())
     #read fuels data
     fuels = DataFrame(CSV.File(joinpath(filepath, "fuels_data.csv")));
     apply_fuel_overrides!(fuels, opts["fuel_overrides"])
+    apply_fuel_multipliers!(fuels, opts["fuel_price_multiplier"], opts["carbon_price_usd_per_t"])
     for m in check_fuels(fuels)
         @warn "fuels_data.csv: $(m)"
     end
@@ -499,6 +508,12 @@ function input_data(filepath; opts = resolve_options())
     # A3 park -> zone; A4 connection distance and cost
     ip_zone, ip_multizone = isempty(IP) ? (Dict{Int,Int}(), Int[]) : park_zones(ip_generators, IP, Z, filepath)
     ip_conn_km, ip_conn_cost, conn_basis = connection_costs(ip_generators, IP, lines, opts)
+    # inter-zone reinforcement sensitivity, applied after the connection cost basis
+    lm = Float64(opts["line_cost_multiplier"])
+    if lm != 1.0 && nrow(lines) > 0
+        lines.Line_Reinforcement_Cost_per_MWyr = Float64.(lines.Line_Reinforcement_Cost_per_MWyr) .* lm
+        lines.Line_Fixed_Cost_per_MW_yr = Float64.(lines.Line_Fixed_Cost_per_MW_yr) .* lm
+    end
 
     # R3.7 captive units not yet built, treated as avoidable when requested
     pipeline_status = lowercase.(String.(opts["pipeline_statuses"]))

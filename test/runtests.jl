@@ -104,6 +104,23 @@ end
     @test res["gridaccess"].cost >= res["gridcaptive"].cost * (1 - tol)
 end
 
+@testset "no energy dumped through storage" begin
+    s = res["captive"]; i = s.inputs; m = s.model
+    for g in i.IP_STOR
+        @test value(s.IP_CAP[g]) <= value(s.IP_E_CAP[g]) + 1e-6
+    end
+    # park electricity out of storage cannot exceed what went in
+    w = i.sample_weight
+    dis = sum(w[k] * value(s.IP_GEN[t, g]) for (k, t) in enumerate(i.T), g in i.IP_STOR; init = 0.0)
+    chg = sum(w[k] * value(m[:vIP_CHARGE][t, g]) for (k, t) in enumerate(i.T), g in i.IP_STOR; init = 0.0)
+    @test dis <= chg + 1e-3
+    # captive output no larger than park demand plus storage losses
+    gen = sum(w[k] * value(s.IP_GEN[t, g]) for (k, t) in enumerate(i.T), g in i.IP_G)
+    dem = sum(w[k] * i.ip_demand[k, j] for k in eachindex(i.T), j in 1:ncol(i.ip_demand))
+    @test gen <= dem + chg + 1e-3
+    @test chg <= 0.25 * dem
+end
+
 @testset "v1 reproduces the published formulation" begin
     s = run_case(case, "gridcaptive"; cfg = Dict{String,Any}("model_version" => "v1"))
     @test s.GridImportInObjective == true

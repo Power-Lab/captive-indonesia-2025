@@ -197,6 +197,7 @@ Version 2.0 corrects the v1 formulation used in the first submission (see `CHANG
 | `heat_boiler_efficiency`, `heat_demand_scale` | 0.85, 1 | Captive heat costed at a boiler heat rate; scales heat demand. `ip_heat_to_power.csv` (`Industrial_Park,ratio`) sets heat demand per park as a multiple of its electricity demand |
 | `fuel_overrides` | none | e.g. `{"coal": {"Cost_per_MMBtu": 2.6922}}`; implausible fuel inputs raise a warning |
 | `pipeline_avoidable` | false | Pre-permit, announced and planning captive coal is charged its annualized capital, so not building it saves that cost |
+| `storage_min_duration_h` | 1 | Storage power capacity at most energy / duration, and charge + discharge within power capacity (v1: neither, which let batteries dump energy) |
 | `ip_battery_max_mwh` | 208 | Cap on new battery energy per park (hard-coded in v1) |
 | `tariff_usd_per_mwh` | scenario's | Tariff parks pay PLN |
 

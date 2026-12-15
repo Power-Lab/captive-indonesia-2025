@@ -26,6 +26,7 @@ const CONFIGS = [
     "v1 + park-zone map"       => Dict{String,Any}("model_version" => "v1", "park_zone_map" => true),
     "v1 + connection cost"     => Dict{String,Any}("model_version" => "v1", "connection_cost" => true),
     "v1 + boiler heat rate"    => Dict{String,Any}("model_version" => "v1", "heat_boiler_efficiency" => 0.85),
+    "v1 + storage fix"         => Dict{String,Any}("model_version" => "v1", "storage_min_duration_h" => 1.0),
     "v2 (all corrections)"     => Dict{String,Any}("model_version" => "v2"),
 ]
 const SCENARIOS = [  # name, paper label, Grid, Captive

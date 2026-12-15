@@ -40,10 +40,20 @@ const V2_DEFAULTS = Dict{String,Any}(
     # R3.7 pre-permit / announced / planning captive coal treated as avoidable
     "pipeline_avoidable"         => false,
     "pipeline_statuses"          => ["prepermit", "pre-permit", "announced", "planning"],
+    # storage: power capacity limited to energy capacity / minimum duration, and
+    # charge + discharge within power capacity. v1 had neither, and battery power
+    # capacity costs nothing in the inputs, so a battery with no energy could
+    # charge and discharge in the same hour and waste surplus coal output.
+    "storage_min_duration_h"     => 1.0,      # 0 = v1
     # cap on new battery energy at each park (MWh); v1 hard-coded 208
     "ip_battery_max_mwh"         => 208.0,
     # S3b (scenario "gridaccess"): tariff parks pay PLN, USD/MWh
     "tariff_usd_per_mwh"         => nothing,  # nothing = the scenario's ImportPrice
+    # sensitivities
+    "carbon_price_usd_per_t"     => 0.0,      # added to fuel cost by CO2 content; payments are in system cost
+    "fuel_price_multiplier"      => Dict{String,Any}(),  # fuel name => multiplier, e.g. {"coal": 1.3}
+    "capex_multiplier"           => Dict{String,Any}(),  # technology, "re" or "storage" => multiplier on overnight capex
+    "line_cost_multiplier"       => 1.0,      # inter-zone reinforcement cost (not park connections)
 )
 
 const V1_OVERRIDES = Dict{String,Any}(
@@ -52,6 +62,7 @@ const V1_OVERRIDES = Dict{String,Any}(
     "park_zone_map"             => false,
     "connection_cost"           => false,
     "heat_boiler_efficiency"    => 0.0,
+    "storage_min_duration_h"    => 0.0,
 )
 
 function resolve_options(cfg::AbstractDict)
@@ -107,6 +118,18 @@ function check_fuels(fuels::DataFrame)
         elo <= e <= ehi || push!(msgs, "$(f): CO2_content_tons_per_MMBtu = $(e) outside [$(elo), $(ehi)]")
     end
     return msgs
+end
+
+function apply_fuel_multipliers!(fuels::DataFrame, mult, carbon_price)
+    fuels.Cost_per_MMBtu = Float64.(coalesce.(fuels.Cost_per_MMBtu, 0.0))
+    for (fuel, m) in mult
+        rows = findall(x -> !ismissing(x) && String(x) == String(fuel), fuels.Fuel)
+        isempty(rows) && error("fuel_price_multiplier: fuel $(fuel) not in fuels_data.csv")
+        fuels.Cost_per_MMBtu[rows] .*= Float64(m)
+    end
+    cp = Float64(carbon_price)
+    cp == 0 || (fuels.Cost_per_MMBtu .+= cp .* Float64.(coalesce.(fuels.CO2_content_tons_per_MMBtu, 0.0)))
+    return fuels
 end
 
 function apply_fuel_overrides!(fuels::DataFrame, overrides)

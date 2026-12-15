@@ -38,6 +38,16 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
   park (`ip_heat_to_power.csv`) or scaled (`heat_demand_scale`). Switch:
   `heat_boiler_efficiency` (0 = v1).
 
+- **Storage could dump energy** (not raised by reviewers). Battery power capacity
+  costs nothing in the inputs (`Inv_Cost_per_MWyr` = 0, fixed O&M per MW = 0) and
+  had no link to energy capacity, so a battery with 0 MWh could charge and
+  discharge in the same hour (at 0.92 × 0.92) and waste surplus coal output that
+  ramp limits would otherwise prevent. In a one-day Sulawesi check of v1, S3 used
+  this to retire 5.7 GW of captive coal (S1: 0.5 GW) with no renewables built.
+  v2 limits power to energy / `storage_min_duration_h` (default 1 h) and keeps
+  charge + discharge within power capacity, for grid and park storage. Switch:
+  `storage_min_duration_h` (0 = v1).
+
 ### Added
 
 - Scenario `gridaccess` (S3b) [R2.6]: parks plan against the tariff, then the grid
