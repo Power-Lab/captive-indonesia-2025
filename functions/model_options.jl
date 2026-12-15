@@ -1,0 +1,125 @@
+# model_options.jl
+#
+# Settings introduced in v2.0 (round-1 revision). Every correction can be
+# switched off one at a time, so that the effect of each fix on the results can
+# be reported (Supplementary "effect of code corrections" table).
+#
+# A config may set any key below at the top level, e.g.
+#   { ..., "wacc": 0.10, "conn_cost_multiplier": 2.0 }
+# "model_version": "v1" switches every correction off and reproduces the
+# published (v1) formulation; individual keys still override it.
+
+"Capital recovery factor: annual payment per unit of overnight cost."
+crf(r::Real, n::Real) = r == 0 ? 1 / n : r * (1 + r)^n / ((1 + r)^n - 1)
+
+const V2_DEFAULTS = Dict{String,Any}(
+    # A1  annualize overnight investment costs with a capital recovery factor
+    "annualize_capex"            => true,
+    "wacc"                       => 0.08,   # common real WACC
+    "re_wacc_premium"            => 0.0,    # added to wacc for RE and storage only
+    # A2  the grid tariff is a transfer: keep it out of the system cost
+    "import_price_in_objective"  => false,
+    # A3  map each park to one zone (park-zone table) instead of R_ID matching
+    "park_zone_map"              => true,
+    # A4  price the park-to-grid connection (capacity variable, cost by distance)
+    "connection_cost"            => true,
+    # annualized USD per MW per km per year; `nothing` = median of the island's
+    # network.csv (Line_Reinforcement_Cost_per_MWyr / distance_km), else the
+    # fallback below (median over the 2035 network files: Sulawesi 112,
+    # Kalimantan 125, Sumatera 151, Jawa-Bali 203 USD/MW-km-yr)
+    "conn_cost_usd_per_mw_km_yr" => nothing,
+    "conn_cost_fallback_usd_per_mw_km_yr" => 150.0,
+    "conn_substation_usd_per_mw_yr" => 0.0,  # TODO source a substation cost
+    "conn_cost_multiplier"       => 1.0,
+    "conn_extra_km"              => 0.0,
+    # A5  captive process heat at a boiler efficiency (0 = v1: electric heat rate)
+    "heat_boiler_efficiency"     => 0.85,
+    "heat_demand_scale"          => 1.0,    # sensitivity on heat demand
+    # A6  fuel overrides, e.g. {"coal": {"Cost_per_MMBtu": 2.6922}}
+    "fuel_overrides"             => Dict{String,Any}(),
+    # R3.7 pre-permit / announced / planning captive coal treated as avoidable
+    "pipeline_avoidable"         => false,
+    "pipeline_statuses"          => ["prepermit", "pre-permit", "announced", "planning"],
+    # cap on new battery energy at each park (MWh); v1 hard-coded 208
+    "ip_battery_max_mwh"         => 208.0,
+    # S3b (scenario "gridaccess"): tariff parks pay PLN, USD/MWh
+    "tariff_usd_per_mwh"         => nothing,  # nothing = the scenario's ImportPrice
+)
+
+const V1_OVERRIDES = Dict{String,Any}(
+    "annualize_capex"           => false,
+    "import_price_in_objective" => true,
+    "park_zone_map"             => false,
+    "connection_cost"           => false,
+    "heat_boiler_efficiency"    => 0.0,
+)
+
+function resolve_options(cfg::AbstractDict)
+    opts = copy(V2_DEFAULTS)
+    version = lowercase(String(get(cfg, "model_version", "v2")))
+    version in ("v1", "v2") || error("config key model_version must be \"v1\" or \"v2\", got $(version)")
+    version == "v1" && merge!(opts, V1_OVERRIDES)
+    for (k, v) in cfg
+        haskey(opts, k) ? (opts[k] = v) : nothing
+    end
+    opts["model_version"] = version
+    w = Float64(opts["wacc"]); p = Float64(opts["re_wacc_premium"])
+    0 <= w < 1 || error("wacc must be in [0, 1), got $(w)")
+    0 <= w + p < 1 || error("wacc + re_wacc_premium must be in [0, 1), got $(w + p)")
+    e = Float64(opts["heat_boiler_efficiency"])
+    0 <= e <= 1 || error("heat_boiler_efficiency must be in [0, 1] (0 = v1 electric heat rate), got $(e)")
+    Float64(opts["conn_cost_multiplier"]) >= 0 || error("conn_cost_multiplier must be >= 0")
+    Float64(opts["heat_demand_scale"]) >= 0 || error("heat_demand_scale must be >= 0")
+    return opts
+end
+
+resolve_options() = resolve_options(Dict{String,Any}())
+
+# Economic lifetimes (years) used to annualize overnight costs when the input
+# table has no Lifetime_yr column. Sources to cite in the SI: [TODO].
+const DEFAULT_LIFETIME_YR = Dict(
+    "solar" => 25, "wind" => 25, "battery" => 15, "geothermal" => 30,
+    "coal" => 30, "coal_captive" => 30, "gas" => 30, "ccgt" => 30, "diesel" => 20,
+    "hydropower" => 40, "hydropower_mini" => 40, "biomass" => 25, "biogas" => 20,
+    "trash" => 25,
+)
+lifetime_for(tech) = get(DEFAULT_LIFETIME_YR, lowercase(strip(String(tech))), 25)
+
+# Plausible ranges for fuel inputs (USD/MMBtu, tCO2/MMBtu); outside -> warning.
+const FUEL_RANGES = Dict(
+    "coal"         => ((1.0, 6.0),  (0.085, 0.105)),
+    "coal_captive" => ((1.0, 8.0),  (0.085, 0.105)),
+    "gas"          => ((2.0, 20.0), (0.050, 0.056)),
+    "diesel"       => ((8.0, 40.0), (0.070, 0.078)),
+    "biomass"      => ((0.5, 15.0), (0.0, 0.12)),
+    "biogas"       => ((0.5, 15.0), (0.0, 0.06)),
+)
+
+function check_fuels(fuels::DataFrame)
+    msgs = String[]
+    for r in eachrow(fuels)
+        ismissing(r.Fuel) && continue
+        f = lowercase(strip(String(r.Fuel)))
+        haskey(FUEL_RANGES, f) || continue
+        (clo, chi), (elo, ehi) = FUEL_RANGES[f]
+        c = Float64(r.Cost_per_MMBtu); e = Float64(r.CO2_content_tons_per_MMBtu)
+        clo <= c <= chi || push!(msgs, "$(f): Cost_per_MMBtu = $(c) outside [$(clo), $(chi)]")
+        elo <= e <= ehi || push!(msgs, "$(f): CO2_content_tons_per_MMBtu = $(e) outside [$(elo), $(ehi)]")
+    end
+    return msgs
+end
+
+function apply_fuel_overrides!(fuels::DataFrame, overrides)
+    isempty(overrides) && return fuels
+    for (fuel, cols) in overrides
+        rows = findall(x -> !ismissing(x) && String(x) == String(fuel), fuels.Fuel)
+        isempty(rows) && error("fuel_overrides: fuel $(fuel) not in fuels_data.csv")
+        for (col, val) in cols
+            c = String(col)
+            c in names(fuels) || error("fuel_overrides: no column $(c) in fuels_data.csv")
+            fuels[!, c] = Float64.(coalesce.(fuels[!, c], 0.0))
+            fuels[rows, c] .= Float64(val)
+        end
+    end
+    return fuels
+end

@@ -176,10 +176,31 @@ The `scenario` name sets four model switches (defined once, in `functions/prefli
 | `grid` | yes | no | 59 | no |
 | `captive` | no | yes | 59 | no |
 | `gridcaptive` | yes | yes | 59 | no |
+| `gridaccess` (S3b) | yes, at the tariff, without joint planning | yes | 59 (paid, not a system cost) | no |
 | `highimportprice` | yes | yes | 59 × 1.21 | no |
 | `nocoal` | yes | no | 59 | yes |
 
 The `clean` flag is `reference` (no policy constraints) or `clean` (grid CO₂ emissions capped at `CO2_limit` and grid renewable share at least `RE_limit`). For 2035 `clean` runs the job generators additionally set `CO235reduction`, which caps industrial-park emissions at 65 % of the island's baseline `BAUCO2emissions`.
+
+`gridaccess` solves twice: first each park plans its own supply, buying from PLN at the tariff over its own connection; then the grid is planned to serve those import schedules. Its system cost excludes the tariff, which is a transfer. It always costs at least as much as `gridcaptive`, which plans parks and grid together.
+
+### Model version and corrections (v2.0)
+
+Version 2.0 corrects the v1 formulation used in the first submission (see `CHANGELOG.md`). Every correction has a config switch in `functions/model_options.jl`, so its effect can be measured one at a time. `"model_version": "v1"` in a config switches them all off and reproduces the v1 formulation; any key set next to it overrides that. The main keys:
+
+| Key | Default | What it does |
+|-----|---------|--------------|
+| `annualize_capex`, `wacc`, `re_wacc_premium` | true, 0.08, 0 | Annualize overnight capital with a capital recovery factor (lifetimes in `model_options.jl`, or a `Lifetime_yr` / `WACC` column) |
+| `import_price_in_objective` | false | v1 added the tariff to system cost on top of the grid generation serving imports |
+| `park_zone_map` | true | One zone per park (from `ip_zones.csv` if present, else the zone with most of the park's captive capacity) |
+| `connection_cost`, `conn_cost_multiplier`, `conn_extra_km`, `conn_substation_usd_per_mw_yr` | true, 1, 0, 0 | Park-to-grid connection capacity, priced by distance to the nearest substation (`hubdist`) at the island's median annualized line cost per MW-km |
+| `heat_boiler_efficiency`, `heat_demand_scale` | 0.85, 1 | Captive heat costed at a boiler heat rate; scales heat demand. `ip_heat_to_power.csv` (`Industrial_Park,ratio`) sets heat demand per park as a multiple of its electricity demand |
+| `fuel_overrides` | none | e.g. `{"coal": {"Cost_per_MMBtu": 2.6922}}`; implausible fuel inputs raise a warning |
+| `pipeline_avoidable` | false | Pre-permit, announced and planning captive coal is charged its annualized capital, so not building it saves that cost |
+| `ip_battery_max_mwh` | 208 | Cap on new battery energy per park (hard-coded in v1) |
+| `tariff_usd_per_mwh` | scenario's | Tariff parks pay PLN |
+
+Tests: `julia --project=. test/runtests.jl` solves a one-day Sulawesi case as an LP and checks the corrections.
 
 Scenarios with captive generation need the `ip_*.csv` inputs for the island; `maluku` has none, so its captive scenarios run with an empty industrial-park layer.
 
@@ -203,10 +224,13 @@ Every run writes these CSVs to its results folder:
 | `cost_results.csv` | Annual system cost in million USD/yr: total and its fixed, variable, start-up, import and non-served-energy components. |
 | `clean_energy_results.csv` | Annual CO₂ emissions (grid, industrial parks, total) and the grid renewable share. |
 | `ip_*.csv` | Industrial-park generators, heat, imports, storage and non-served energy (headers only when the island has no industrial-park data). |
-| `run_info.json` | How the run was produced: the effective config, solver library and Julia-package versions, Julia version, git commit and whether the tree had uncommitted changes, termination status, objective, achieved MIP gap, solver and wall time. |
+| `ip_zone_map.csv` | Zone, connection distance and connection cost of each park. |
+| `ip_validation.csv` | Annual captive electricity, heat, CO₂ and grid imports by park, with a total row, for comparison with independent estimates. |
+| `gridaccess_step1.json` | `gridaccess` only: the parks' plan against the tariff (objective, tariff payments, imports). |
+| `run_info.json` | How the run was produced: model version and options, the effective config, solver library and Julia-package versions, Julia version, git commit and whether the tree had uncommitted changes, termination status, objective, achieved MIP gap, solver and wall time. |
 | `summary_by_technology.csv` | Written by `scripts/summarize_results.jl`: capacity and generation aggregated by technology. |
 
-Costs and emissions are annual values (hours are weighted by the representative-period weights in `demand.csv`). The `GWh` columns are sums over the sampled hours (8 representative weeks, 1,344 hours) and are not annualised; the `Percent_GWh` shares are unaffected.
+Costs and emissions are annual values (hours are weighted by the representative-period weights in `demand.csv`). The `GWh` columns are sums over the sampled hours (8 representative weeks, 1,344 hours) and are not annualised; the `Percent_GWh` shares are unaffected. The `Annual_*` columns added in v2.0 are annual (weighted) values. In `cost_results.csv`, `Grid_Import_Costs` is what parks pay PLN; `Grid_Import_In_Total` says whether it is part of `Total_Costs` (false in v2.0 except `gridaccess` step 1).
 
 ---
 

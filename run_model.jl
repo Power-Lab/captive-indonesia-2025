@@ -49,7 +49,9 @@ CO235reduction  = Bool(cfg["CO235reduction"])
 BAUCO2emissions = Float64(cfg["BAUCO2emissions"])
 CO2_limit       = Float64(cfg["CO2_limit"])
 
-# 3) Model settings (published set-up unless overridden in the config)
+# 3) Model settings (published set-up unless overridden in the config).
+#    v2.0 corrections and their switches: functions/model_options.jl
+opts       = resolve_options(cfg)
 mipgap     = Float64(get(cfg, "mipgap", 0.01))
 relax_uc   = Bool(get(cfg, "relax_uc", false))
 time_limit = Float64(get(cfg, "time_limit", 3 * 24 * 60 * 60))
@@ -66,7 +68,8 @@ CO2_constraint = pre.clean_flags.CO2_constraint
 RE_constraint  = pre.clean_flags.RE_constraint
 
 println("Job $(pre.job_name): solver=$(solver), mipgap=$(mipgap), relax_uc=$(relax_uc), " *
-        "Grid=$(Grid), Captive=$(Captive), NoCoal=$(NoCoal), CO2_constraint=$(CO2_constraint), RE_constraint=$(RE_constraint)")
+        "Grid=$(Grid), Captive=$(Captive), NoCoal=$(NoCoal), CO2_constraint=$(CO2_constraint), RE_constraint=$(RE_constraint), " *
+        "model_version=$(opts["model_version"]), gridaccess=$(pre.flags.GridAccess)")
 println("Inputs:  $(pre.inputs_path)")
 println("Results: $(pre.results_dir)")
 
@@ -127,7 +130,9 @@ solution = try
     BAUCO2emissions;
     solver = solver,
     relax_uc = relax_uc,
-    time_limit = time_limit
+    time_limit = time_limit,
+    opts = opts,
+    gridaccess = pre.flags.GridAccess
     )
 catch err
     write_failure_record(err)
@@ -155,6 +160,10 @@ run_info = Dict(
     "git_commit"           => git_commit(REPO_ROOT),
     "git_uncommitted_changes" => git_dirty(REPO_ROOT),
     "mipgap"               => mipgap,
+    "model_version"        => opts["model_version"],
+    "model_options"        => opts,
+    "connection_cost_basis" => Dict("usd_per_mw_km_yr" => solution.inputs.conn_basis.usd_per_mw_km_yr,
+                                    "source" => solution.inputs.conn_basis.source),
     "relax_uc"             => relax_uc,
     "time_limit_s"         => time_limit,
     "termination_status"   => solution.termination_status,

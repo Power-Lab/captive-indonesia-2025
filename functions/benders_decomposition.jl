@@ -2,7 +2,9 @@
 # EXPERIMENTAL: this implementation uses a simplified optimality cut and
 # placeholder cost/emission accounting (see capacity_expansion_benders). It was
 # not used for the published results; the monolithic capacity_expansion in
-# optimizer.jl is the reference implementation.
+# optimizer.jl is the reference implementation. v2.0 fixed only the park-zone
+# mapping here (R3.13); the other v2.0 corrections (annualized capital, tariff
+# outside the system cost, connection cost, heat rate) are NOT implemented.
 using JuMP
 
 function benders_master_problem(inputs, mipgap, CO2_constraint, CO2_limit, RE_constraint, RE_limit, Grid, Captive, ImportPrice, NoCoal, CO235reduction, BAUCO2emissions; solver::AbstractString = "highs")
@@ -173,7 +175,7 @@ function benders_subproblem(inputs, capacity_values, Grid, Captive, ImportPrice,
             sum(vCHARGE[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.STOR)) -
             inputs.demand[t,z] - 
             sum(inputs.lines[l,Symbol(string("z",z))] * vFLOW[t,l] for l in inputs.L) -
-            sum(vIP_IMPORT[t,ip] for ip in intersect(inputs.ip_generators[inputs.ip_generators.Zone.==z,:R_ID],inputs.IP)) == 0
+            sum(vIP_IMPORT[t,ip] for ip in inputs.IP if inputs.ip_zone[ip] == z) == 0
         )
     else
         @constraint(SUB, cDemandBalance[t in inputs.T, z in inputs.Z], 

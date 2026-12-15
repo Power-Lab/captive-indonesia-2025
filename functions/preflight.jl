@@ -60,21 +60,25 @@ end
 
 # Scenario name -> model switches. This is the single definition used by every
 # run; the names are the ones accepted in the scenario YAML files.
+# Paper labels: base = S1, grid = S2, captive = S3, gridcaptive = S4,
+# gridaccess = S3b (parks buy from PLN at the tariff; planning stays separate).
 function scenario_settings(scenario::AbstractString)
     if scenario == "base"
-        return (Grid = false, Captive = false, ImportPrice = 59.0,        NoCoal = false)
+        return (Grid = false, Captive = false, ImportPrice = 59.0,        NoCoal = false, GridAccess = false)
     elseif scenario == "gridcaptive"
-        return (Grid = true,  Captive = true,  ImportPrice = 59.0,        NoCoal = false)
+        return (Grid = true,  Captive = true,  ImportPrice = 59.0,        NoCoal = false, GridAccess = false)
     elseif scenario == "grid"
-        return (Grid = true,  Captive = false, ImportPrice = 59.0,        NoCoal = false)
+        return (Grid = true,  Captive = false, ImportPrice = 59.0,        NoCoal = false, GridAccess = false)
     elseif scenario == "captive"
-        return (Grid = false, Captive = true,  ImportPrice = 59.0,        NoCoal = false)
+        return (Grid = false, Captive = true,  ImportPrice = 59.0,        NoCoal = false, GridAccess = false)
+    elseif scenario == "gridaccess"
+        return (Grid = true,  Captive = true,  ImportPrice = 59.0,        NoCoal = false, GridAccess = true)
     elseif scenario == "highimportprice"
-        return (Grid = true,  Captive = true,  ImportPrice = 59.0 * 1.21, NoCoal = false)
+        return (Grid = true,  Captive = true,  ImportPrice = 59.0 * 1.21, NoCoal = false, GridAccess = false)
     elseif scenario == "nocoal"
-        return (Grid = true,  Captive = false, ImportPrice = 59.0,        NoCoal = true)
+        return (Grid = true,  Captive = false, ImportPrice = 59.0,        NoCoal = true,  GridAccess = false)
     end
-    error("Unknown scenario: $(scenario). Valid values: base, grid, captive, gridcaptive, highimportprice, nocoal")
+    error("Unknown scenario: $(scenario). Valid values: base, grid, captive, gridcaptive, gridaccess, highimportprice, nocoal")
 end
 
 function clean_settings(clean::AbstractString)

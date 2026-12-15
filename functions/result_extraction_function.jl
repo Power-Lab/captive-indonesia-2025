@@ -33,6 +33,14 @@ function result_extraction(
         ip_heat_generation[i] = sum(value.(solution.IP_GEN_HEAT)[:, inputs.IP_UC[i]].data)
     end
 
+    # annual (sample-weighted) totals; the unweighted sums above cover the
+    # representative weeks only
+    w = inputs.sample_weight
+    wsum(x, idx) = sum(w[i] * value(x[t, idx]) for (i, t) in enumerate(inputs.T); init = 0.0)
+    annual_gen    = [wsum(solution.GEN, g) for g in inputs.G]
+    ip_annual_gen = [wsum(solution.IP_GEN, g) for g in inputs.IP_G]
+    ip_annual_heat = [wsum(solution.IP_GEN_HEAT, g) for g in inputs.IP_UC]
+
     total_demand = sum(sum.(eachcol(demand)))
     peak_demand  = maximum(sum(eachcol(demand)))
     MWh_share    = generation ./ total_demand .* 100
@@ -50,6 +58,7 @@ function result_extraction(
         Change_in_MW   = value.(solution.CAP).data .- inputs.generators.Existing_Cap_MW[inputs.G],
         Percent_MW     = cap_share,
         GWh            = generation ./ 1000,
+        Annual_GWh     = annual_gen ./ 1000,
         Percent_GWh    = MWh_share,
         STOR           = inputs.generators.STOR[inputs.G],
         VRE            = inputs.generators.VRE[inputs.G],
@@ -67,6 +76,9 @@ function result_extraction(
         Start_MW             = inputs.ip_generators.Existing_Cap_MW[inputs.IP_G],
         Change_in_MW         = value.(solution.IP_CAP).data .- inputs.ip_generators.Existing_Cap_MW[inputs.IP_G],
         Electricity_GWh      = ip_generation ./ 1000,
+        Annual_Electricity_GWh = ip_annual_gen ./ 1000,
+        status               = ("status" in names(inputs.ip_generators) ? inputs.ip_generators.status[inputs.IP_G] : fill(missing, length(inputs.IP_G))),
+        Pipeline_Avoidable   = [g in inputs.IP_PIPELINE for g in inputs.IP_G],
         commodity            = inputs.ip_generators.commodity[inputs.IP_G],
         plant_owner          = inputs.ip_generators.plant_owner[inputs.IP_G],
         owner_parent_company = inputs.ip_generators.owner_parent_company[inputs.IP_G],
@@ -80,24 +92,60 @@ function result_extraction(
         Industrial_Park     = inputs.ip_generators.Industrial_Park[inputs.IP_UC],
         technology          = inputs.ip_generators.technology[inputs.IP_UC],
         commodity           = inputs.ip_generators.commodity[inputs.IP_UC],
-        GWh                 = ip_heat_generation ./ 1000
+        GWh                 = ip_heat_generation ./ 1000,
+        Annual_GWh          = ip_annual_heat ./ 1000
     )
 
-    if all(value.(solution.IP_IMPORT) .== 0)
+    # park zone from the park-zone map (v1 printed ip_generators.Zone[park id],
+    # i.e. the zone of the generator whose R_ID equals the park id)
+    park_zone = [get(inputs.ip_zone, ip, missing) for ip in inputs.IP]
+    conn_mw = solution.IP_CONN === nothing ? zeros(length(inputs.IP)) :
+              [value(solution.IP_CONN[ip]) for ip in inputs.IP]
+    if !(solution.IP_IMPORT isa AbstractArray) || all(value.(solution.IP_IMPORT) .== 0)
         ip_import = DataFrame(
             ID               = inputs.IP,
-            Zone             = inputs.ip_generators.Zone[inputs.IP],
+            Zone             = park_zone,
             Total_Import_MWh = zeros(length(inputs.IP)),
+            Annual_Import_MWh = zeros(length(inputs.IP)),
             Peak_Import_MW   = zeros(length(inputs.IP)),
+            Connection_MW    = conn_mw,
         )
     else
         ip_import = DataFrame(
             ID               = inputs.IP,
-            Zone             = inputs.ip_generators.Zone[inputs.IP],
+            Zone             = park_zone,
             Total_Import_MWh = vec(sum(value.(solution.IP_IMPORT)[:, inputs.IP].data, dims=1)),
+            Annual_Import_MWh = [wsum(solution.IP_IMPORT, ip) for ip in inputs.IP],
             Peak_Import_MW   = vec(maximum(value.(solution.IP_IMPORT)[:, inputs.IP].data, dims=1)),
+            Connection_MW    = conn_mw,
         )
     end
+
+    ip_zone_map = DataFrame(
+        Industrial_Park           = inputs.IP,
+        Zone                      = park_zone,
+        Generators_In_Several_Zones = [ip in inputs.ip_multizone for ip in inputs.IP],
+        Connection_km             = [get(inputs.ip_conn_km, ip, missing) for ip in inputs.IP],
+        Connection_Cost_USD_per_MWyr = [get(inputs.ip_conn_cost, ip, missing) for ip in inputs.IP],
+    )
+
+    # R3.4 validation: annual captive electricity, heat and CO2 by park
+    ip_g_park = inputs.ip_generators.Industrial_Park
+    park_val = DataFrame(Industrial_Park = Any[], Zone = Any[], Captive_Electricity_GWh = Float64[],
+                         Captive_Heat_GWh = Float64[], Captive_CO2_t = Float64[], Grid_Import_GWh = Float64[])
+    imp = Dict(zip(ip_import.ID, ip_import.Annual_Import_MWh))
+    for (k, ip) in enumerate(inputs.IP)
+        gs  = [g for g in inputs.IP_G  if !ismissing(ip_g_park[g]) && ip_g_park[g] == ip]
+        ucs = [g for g in inputs.IP_UC if !ismissing(ip_g_park[g]) && ip_g_park[g] == ip]
+        el = sum((annual_gen_ip for (g, annual_gen_ip) in zip(inputs.IP_G, ip_annual_gen) if g in gs); init = 0.0)
+        ht = sum((h for (g, h) in zip(inputs.IP_UC, ip_annual_heat) if g in ucs); init = 0.0)
+        co2 = sum(inputs.ip_generators.CO2_Rate[g] * a for (g, a) in zip(inputs.IP_G, ip_annual_gen) if g in ucs; init = 0.0) +
+              sum(inputs.ip_generators.CO2_Rate_Heat[g] * h for (g, h) in zip(inputs.IP_UC, ip_annual_heat) if g in ucs; init = 0.0)
+        push!(park_val, (ip, park_zone[k], el / 1000, ht / 1000, co2, get(imp, ip, 0.0) / 1000))
+    end
+    push!(park_val, ("total", missing, sum(park_val.Captive_Electricity_GWh; init = 0.0),
+                     sum(park_val.Captive_Heat_GWh; init = 0.0), sum(park_val.Captive_CO2_t; init = 0.0),
+                     sum(park_val.Grid_Import_GWh; init = 0.0)))
 
     storage = DataFrame(
         ID                    = inputs.STOR,
@@ -122,7 +170,9 @@ function result_extraction(
                 Change_in_Storage_MWh = Float64[],
             )
         elseif solution.IP_E_CAP isa AbstractArray
-            total_storage = value.(solution.IP_E_CAP)
+            # one value per storage unit, in IP_STOR order (broadcasting the
+            # JuMP container against a Vector failed in v1 and left this file empty)
+            total_storage = [value(solution.IP_E_CAP[g]) for g in inputs.IP_STOR]
             start_storage = inputs.ip_generators.Existing_Cap_MWh[inputs.IP_STOR]
             change_storage = total_storage .- start_storage
 
@@ -233,7 +283,10 @@ function result_extraction(
         NSE_Costs                = value.(solution.NSECosts) / 1e6,
         IPNSECosts               = value.(solution.IPNSECosts) / 1e6,
         IPNSEHeatCosts           = value.(solution.IPNSEHeatCosts) / 1e6,
-        Grid_Import_Costs        = value.(solution.GridImportCosts) / 1e6,
+        Grid_Import_Costs        = value.(solution.GridImportCosts) / 1e6,   # tariff payments
+        Grid_Import_In_Total     = solution.GridImportInObjective,          # false: a transfer, outside Total_Costs
+        Connection_Costs_IP      = value(solution.IPConnCosts) / 1e6,
+        Pipeline_Capex_IP        = value(solution.PipelineCapex) / 1e6,
         StartCostsGrid           = value.(solution.StartCostsGrid) / 1e6,
         StartCostsIP             = value.(solution.StartCostsIP) / 1e6
 
@@ -259,6 +312,8 @@ function result_extraction(
     CSV.write(joinpath(results_dir, "ip_nse_heat_results.csv"),    nse_heat_ip)
     CSV.write(joinpath(results_dir, "cost_results.csv"),           cost)
     CSV.write(joinpath(results_dir, "clean_energy_results.csv"),   clean_energy)
+    CSV.write(joinpath(results_dir, "ip_zone_map.csv"),            ip_zone_map)
+    CSV.write(joinpath(results_dir, "ip_validation.csv"),          park_val)
 
     return (
         generator_results        = generator,
@@ -272,6 +327,8 @@ function result_extraction(
         ip_nse_results           = nse_r_ip,
         ip_nse_heat_results      = nse_heat_ip,
         cost_results             = cost,
-        clean_energy             = clean_energy
+        clean_energy             = clean_energy,
+        ip_zone_map              = ip_zone_map,
+        ip_validation            = park_val
     )
 end

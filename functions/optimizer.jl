@@ -6,9 +6,19 @@
 #   relax_uc    LP-relax the unit-commitment binaries (fast, licence-free
 #               approximation; a lower bound on cost, not the published model)
 #   time_limit  solver wall-clock limit in seconds
+#   import_mode :coupled      park imports are served by the grid (S2, S4)
+#               :tariff_only  parks buy at the tariff; the grid does not see the
+#                             imports (step 1 of S3b, scenario "gridaccess")
+#   fixed_imports  matrix [t, ip] of import MW to fix (step 2 of S3b), or nothing
+# Model corrections (v2.0) are read from inputs.opts; see model_options.jl.
 function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constraint, RE_limit, Grid, Captive, ImportPrice, NoCoal, CO235reduction, BAUCO2emissions;
                             solver::AbstractString = "highs", relax_uc::Bool = false,
-                            time_limit::Real = 3 * 24 * 60 * 60)
+                            time_limit::Real = 3 * 24 * 60 * 60,
+                            import_mode::Symbol = :coupled, fixed_imports = nothing)
+
+    opts = inputs.opts
+    import_mode in (:coupled, :tariff_only) || error("import_mode must be :coupled or :tariff_only, got $(import_mode)")
+    tariff = opts["tariff_usd_per_mwh"] === nothing ? Float64(ImportPrice) : Float64(opts["tariff_usd_per_mwh"])
 
     CE = make_solver(solver; mipgap = mipgap, time_limit = time_limit)
 
@@ -108,34 +118,58 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     #     set_upper_bound(vIP_NEW_CAP_ED[g], inputs.ip_generators.Max_Cap_MW[g])
     # end
 
+    # v1 hard-coded 208 MWh per park battery; now a config key (same default)
     for g in intersect(inputs.IP_STOR, inputs.IP_NEW)
-        set_upper_bound(vIP_NEW_E_CAP[g], 208.0)
+        set_upper_bound(vIP_NEW_E_CAP[g], Float64(inputs.opts["ip_battery_max_mwh"]))
+    end
+
+    # S3b step 2: imports fixed to the schedule parks chose at the tariff
+    if Grid && fixed_imports !== nothing
+        size(fixed_imports) == (length(inputs.T), length(inputs.IP)) ||
+            error("fixed_imports must be $(length(inputs.T)) x $(length(inputs.IP)), got $(size(fixed_imports))")
+        for (j, ip) in enumerate(inputs.IP), (i, t) in enumerate(inputs.T)
+            fix(vIP_IMPORT[t, ip], max(0.0, fixed_imports[i, j]); force = true)
+        end
+    end
+
+    # A4: park-to-grid connection capacity, priced by distance to the grid
+    if Grid && opts["connection_cost"]
+        @variable(CE, vIP_CONN[inputs.IP] >= 0)
+        @constraint(CE, cIPConn[t in inputs.T, ip in inputs.IP], vIP_IMPORT[t,ip] <= vIP_CONN[ip])
+        @expression(CE, eIPConnCosts, sum(inputs.ip_conn_cost[ip]*vIP_CONN[ip] for ip in inputs.IP))
+    else
+        vIP_CONN = nothing
+        @expression(CE, eIPConnCosts, AffExpr(0.0))
+    end
+
+    # grid withdrawals by park imports in each zone
+    if Grid && import_mode == :coupled
+        if opts["park_zone_map"]
+            # A3: each park belongs to exactly one zone (inputs.ip_zone)
+            @expression(CE, eZoneImport[t in inputs.T, z in inputs.Z],
+                sum(vIP_IMPORT[t,ip] for ip in inputs.IP if inputs.ip_zone[ip] == z))
+        else
+            # v1 (R3.13): generator R_IDs matched against park IDs
+            @expression(CE, eZoneImport[t in inputs.T, z in inputs.Z],
+                sum(vIP_IMPORT[t,ip] for ip in intersect(inputs.ip_generators[inputs.ip_generators.Zone.==z,:R_ID],inputs.IP)))
+        end
+    else
+        @expression(CE, eZoneImport[t in inputs.T, z in inputs.Z], AffExpr(0.0))
     end
 
 
     
 
     #CONSTRAINTS
-    if Grid
-        #Supply Demand Balance Constraint
-        @constraint(CE, cDemandBalance[t in inputs.T, z in inputs.Z], 
-        sum(vGEN[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.G)) +
-        sum(vNSE[t,s,z] for s in inputs.S) - 
-        sum(vCHARGE[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.STOR)) -
-        inputs.demand[t,z] - 
-        sum(inputs.lines[l,Symbol(string("z",z))] * vFLOW[t,l] for l in inputs.L) -
-        sum(vIP_IMPORT[t,ip] for ip in intersect(inputs.ip_generators[inputs.ip_generators.Zone.==z,:R_ID],inputs.IP)) == 0
-        )
-    else
-        #Supply Demand Balance Constraint
-        @constraint(CE, cDemandBalance[t in inputs.T, z in inputs.Z], 
-        sum(vGEN[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.G)) +
-        sum(vNSE[t,s,z] for s in inputs.S) - 
-        sum(vCHARGE[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.STOR)) -
-        inputs.demand[t,z] - 
-        sum(inputs.lines[l,Symbol(string("z",z))] * vFLOW[t,l] for l in inputs.L) == 0
-        )
-    end
+    #Supply Demand Balance Constraint (eZoneImport is zero without grid coupling)
+    @constraint(CE, cDemandBalance[t in inputs.T, z in inputs.Z], 
+    sum(vGEN[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.G)) +
+    sum(vNSE[t,s,z] for s in inputs.S) - 
+    sum(vCHARGE[t,g] for g in intersect(inputs.generators[inputs.generators.Zone.==z,:R_ID],inputs.STOR)) -
+    inputs.demand[t,z] - 
+    sum(inputs.lines[l,Symbol(string("z",z))] * vFLOW[t,l] for l in inputs.L) -
+    eZoneImport[t,z] == 0
+    )
 
     
     
@@ -437,11 +471,11 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
 
             #max power constraints for UC generators
             cIPUcMaxPower[t in inputs.T, g in inputs.IP_UC], 
-                (vIP_GEN_HEAT[t,g] + vIP_GEN[t,g]) <= inputs.ip_generators.Existing_Cap_MW[g]*vIP_COMMIT[t,g]
+                (inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t,g] + vIP_GEN[t,g]) <= inputs.ip_generators.Existing_Cap_MW[g]*vIP_COMMIT[t,g]
 
             #min power constraints for UC generators
             cIPUcMinPower[t in inputs.T, g in inputs.IP_UC], 
-                (vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) >=   
+                (vIP_GEN[t,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t,g]) >=   
                 inputs.ip_generators.Min_Power_MW[g]*inputs.ip_generators.Existing_Cap_MW[g]*vIP_COMMIT[t,g]
             
         end);
@@ -461,7 +495,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
 
             #ramp up constraints for UC units, normal
             cIPRampUpUC[t in inputs.INTERIOR, g in inputs.IP_UC],
-                (vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) - (vIP_GEN[t-1,g] + vIP_GEN_HEAT[t-1,g]) <= 
+                (vIP_GEN[t,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t,g]) - (vIP_GEN[t-1,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t-1,g]) <= 
                 inputs.ip_generators.Ramp_Up_Percentage[g]*inputs.ip_generators.Existing_Cap_MW[g]*(vIP_COMMIT[t,g] - vIP_START[t,g]) +
                 max(inputs.ip_generators.Min_Power_MW[g], 
                 inputs.ip_generators.Ramp_Up_Percentage[g])*inputs.ip_generators.Existing_Cap_MW[g]*vIP_START[t,g] - 
@@ -469,7 +503,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
 
             #ramp up constraints for UC units, sub-period wrapping
             cIPRampUpWrapUC[t in inputs.START, g in inputs.IP_UC],    
-                (vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) - (vIP_GEN[t+inputs.hours_per_period-1,g] + vIP_GEN_HEAT[t+inputs.hours_per_period-1,g]) <= 
+                (vIP_GEN[t,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t,g]) - (vIP_GEN[t+inputs.hours_per_period-1,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t+inputs.hours_per_period-1,g]) <= 
                 inputs.ip_generators.Ramp_Up_Percentage[g]*inputs.ip_generators.Existing_Cap_MW[g]*(vIP_COMMIT[t,g] - vIP_START[t,g]) +
                 max(inputs.ip_generators.Min_Power_MW[g], 
                 inputs.ip_generators.Ramp_Up_Percentage[g])*inputs.ip_generators.Existing_Cap_MW[g]*vIP_START[t,g] - 
@@ -485,7 +519,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
 
             #ramp down constraints for UC units, normal
             cIPRampDownUC[t in inputs.INTERIOR, g in inputs.IP_UC],
-                (vIP_GEN[t-1,g] + vIP_GEN_HEAT[t-1,g]) - (vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) <= 
+                (vIP_GEN[t-1,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t-1,g]) - (vIP_GEN[t,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t,g]) <= 
                 inputs.ip_generators.Ramp_Dn_Percentage[g]*inputs.ip_generators.Existing_Cap_MW[g]*(vIP_COMMIT[t,g] - vIP_START[t,g]) +
                 max(inputs.ip_generators.Min_Power_MW[g], 
                 inputs.ip_generators.Ramp_Dn_Percentage[g])*inputs.ip_generators.Existing_Cap_MW[g]*vIP_SHUT[t,g] - 
@@ -493,7 +527,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
 
             #ramp down constraints for UC units, sub-period wrapping
             cIPRampDownWrapUC[t in inputs.START, g in inputs.IP_UC],    
-                (vIP_GEN[t+inputs.hours_per_period-1,g] + vIP_GEN_HEAT[t+inputs.hours_per_period-1,g]) - (vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) <= 
+                (vIP_GEN[t+inputs.hours_per_period-1,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t+inputs.hours_per_period-1,g]) - (vIP_GEN[t,g] + inputs.ip_heat_factor[g]*vIP_GEN_HEAT[t,g]) <= 
                 inputs.ip_generators.Ramp_Dn_Percentage[g]*inputs.ip_generators.Existing_Cap_MW[g]*(vIP_COMMIT[t,g] - vIP_START[t,g]) +
                 max(inputs.ip_generators.Min_Power_MW[g], 
                 inputs.ip_generators.Ramp_Dn_Percentage[g])*inputs.ip_generators.Existing_Cap_MW[g]*vIP_SHUT[t,g] - 
@@ -555,7 +589,8 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     );
 
     @expression(CE, eCO2EmissionsIP,
-    (sum(inputs.sample_weight[t]*inputs.ip_generators.CO2_Rate[g]*(vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) for t in inputs.T, g in inputs.IP_UC) +
+    (sum(inputs.sample_weight[t]*(inputs.ip_generators.CO2_Rate[g]*vIP_GEN[t,g] +
+         inputs.ip_generators.CO2_Rate_Heat[g]*vIP_GEN_HEAT[t,g]) for t in inputs.T, g in inputs.IP_UC) +
     sum(inputs.sample_weight[t]*inputs.ip_generators.CO2_Per_Start[g]*vIP_START[t,g] for t in inputs.T, g in inputs.IP_UC))
     );
     
@@ -641,7 +676,8 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     #variable costs for industrial park UC generators
     @expression(CE, eVariableCostsIPUC,
         # Variable costs for generation, weighted by hourly sample weight 
-        sum(inputs.sample_weight[t]*inputs.ip_generators.Var_Cost[g]*(vIP_GEN[t,g] + vIP_GEN_HEAT[t,g]) for t in inputs.T, g in inputs.IP_UC)
+        sum(inputs.sample_weight[t]*(inputs.ip_generators.Var_Cost[g]*vIP_GEN[t,g] +
+            inputs.ip_generators.Var_Cost_Heat[g]*vIP_GEN_HEAT[t,g]) for t in inputs.T, g in inputs.IP_UC)
         );
 
     #NSE costs for grid
@@ -676,19 +712,27 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         );
     
     if Grid
-        #grid import costs
+        # tariff payments by parks to PLN (a transfer)
         @expression(CE, eGridImportCosts,
-            sum(inputs.sample_weight[t]*ImportPrice*vIP_IMPORT[t,ip] for t in inputs.T, ip in inputs.IP) #change import cost to a constant value
+            sum(inputs.sample_weight[t]*tariff*vIP_IMPORT[t,ip] for t in inputs.T, ip in inputs.IP)
         );
     else
-        @expression(CE, eGridImportCosts,
-            0
-        );
+        @expression(CE, eGridImportCosts, AffExpr(0.0));
     end
+    # A2 (R3.12): in coupled runs the grid generation serving imports is already
+    # costed, so the tariff stays out of the system cost. It is a cost to the
+    # parks only when the grid is not modelled with them (S3b step 1), or in v1.
+    import_in_objective = Grid && (import_mode == :tariff_only || opts["import_price_in_objective"])
+    eImportInObjective = import_in_objective ? eGridImportCosts : AffExpr(0.0)
+
+    # R3.7: capital of pipeline units counts only for the capacity kept
+    @expression(CE, ePipelineCapex,
+        sum(inputs.ip_pipeline_capex[g]*vIP_CAP[g] for g in inputs.IP_PIPELINE));
+
     @expression(CE, eCostObjective,
     eFixedCostsGeneration + eFixedCostsIPGeneration + 
     eFixedCostsStorage + eIPFixedCostsStorage +
-    eFixedCostsTransmission + eGridImportCosts +
+    eFixedCostsTransmission + eImportInObjective + eIPConnCosts + ePipelineCapex +
     eVariableCostsGrid + eVariableCostsIPED + eVariableCostsIPUC +
     eNSECosts + eIPNSECosts + eIPNSEHeatCosts + 
     eStartCostsGrid + eStartCostsIP
@@ -749,7 +793,12 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         FixedCostsIPStorage = eIPFixedCostsStorage,
         VariableCostsGrid = eVariableCostsGrid,
         VariableCostsIP = eVariableCostsIPED + eVariableCostsIPUC,
-        GridImportCosts = eGridImportCosts,
+        GridImportCosts = eGridImportCosts,          # tariff payments (USD/yr)
+        GridImportInObjective = import_in_objective,
+        IPConnCosts = eIPConnCosts,
+        IP_CONN = vIP_CONN,
+        PipelineCapex = ePipelineCapex,
+        import_mode = import_mode,
         StartCostsGrid = eStartCostsGrid,
         StartCostsIP = eStartCostsIP,
         CO2Emissions = eCO2EmissionsGrid + eCO2EmissionsIP,
@@ -760,6 +809,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         IPNSECosts = eIPNSECosts,
         IPNSEHeatCosts = eIPNSEHeatCosts,
         cost = objective_value(CE),
+        model = CE,                                  # for tests and diagnostics
         # solve metadata, recorded in run_info.json by run_model.jl
         termination_status = string(status),
         solve_time_s = solve_time(CE),

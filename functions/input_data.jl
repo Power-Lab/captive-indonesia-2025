@@ -28,7 +28,114 @@ function align_profiles(raw::DataFrame, resources, ed_ids, filename::AbstractStr
     return DataFrame([Symbol("p$(g)") => cols[g] for g in eachindex(resources)])
 end
 
-function input_data(filepath)
+# --- v2.0 helpers ----------------------------------------------------------
+
+# A1: annualize overnight investment costs. Keeps the overnight values in
+# Inv_Cost_Overnight_per_MW(h) and records the CRF used per row.
+function annualize_costs!(df::DataFrame, opts)
+    n = nrow(df)
+    n == 0 && return df
+    tech = "technology" in names(df) ? String.(coalesce.(df.technology, "")) : fill("", n)
+    life = "Lifetime_yr" in names(df) ?
+        [ismissing(x) ? Float64(lifetime_for(t)) : Float64(x) for (x, t) in zip(df.Lifetime_yr, tech)] :
+        Float64[lifetime_for(t) for t in tech]
+    is_re = falses(n)
+    "RE" in names(df)   && (is_re .|= coalesce.(df.RE, 0) .== 1)
+    "STOR" in names(df) && (is_re .|= coalesce.(df.STOR, 0) .>= 1)
+    base = Float64(opts["wacc"]); prem = Float64(opts["re_wacc_premium"])
+    r = "WACC" in names(df) ?
+        [ismissing(x) ? base + (re ? prem : 0.0) : Float64(x) + (re ? prem : 0.0) for (x, re) in zip(df.WACC, is_re)] :
+        [base + (re ? prem : 0.0) for re in is_re]
+    f = crf.(r, life)
+    df.CRF = f
+    df.Lifetime_used_yr = life
+    df.WACC_used = r
+    for (col, keep) in (("Inv_Cost_per_MWyr", "Inv_Cost_Overnight_per_MW"),
+                        ("Inv_Cost_per_MWhyr", "Inv_Cost_Overnight_per_MWh"))
+        col in names(df) || continue
+        overnight = Float64.(coalesce.(df[!, col], 0.0))
+        df[!, keep] = overnight
+        df[!, col] = opts["annualize_capex"] ? overnight .* f : overnight
+    end
+    return df
+end
+
+# median without the Statistics stdlib (not a project dependency)
+function _median(v)
+    s = sort(collect(Float64, v)); n = length(s)
+    n == 0 && error("median of an empty collection")
+    return isodd(n) ? s[(n + 1) ÷ 2] : (s[n ÷ 2] + s[n ÷ 2 + 1]) / 2
+end
+
+zone_int(z) = z isa Integer ? Int(z) : parse(Int, strip(String(z)))
+
+# A3: one zone per park. ip_zones.csv (Industrial_Park, Zone) wins; otherwise the
+# zone holding most of the park's existing captive capacity (most rows if none).
+function park_zones(ip_generators::DataFrame, IP, Z, filepath)
+    ip_zone = Dict{Int,Int}()
+    multi = Int[]
+    if isfile(joinpath(filepath, "ip_zones.csv"))
+        t = DataFrame(CSV.File(joinpath(filepath, "ip_zones.csv")))
+        for r in eachrow(t)
+            ip_zone[Int(r.Industrial_Park)] = zone_int(r.Zone)
+        end
+    end
+    for ip in IP
+        rows = findall(x -> !ismissing(x) && x == ip, ip_generators.Industrial_Park)
+        zs = [zone_int(z) for z in ip_generators.Zone[rows] if !ismissing(z)]
+        length(unique(zs)) > 1 && push!(multi, ip)
+        haskey(ip_zone, ip) && continue
+        isempty(zs) && error("industrial park $(ip) has no generator with a zone; add it to ip_zones.csv")
+        caps = Dict{Int,Float64}()
+        for (i, z) in zip(rows, ip_generators.Zone[rows])
+            ismissing(z) && continue
+            caps[zone_int(z)] = get(caps, zone_int(z), 0.0) + Float64(coalesce(ip_generators.Existing_Cap_MW[i], 0.0))
+        end
+        best = maximum(values(caps)) > 0 ? argmax(caps) :
+               argmax(Dict(z => count(==(z), zs) for z in unique(zs)))
+        ip_zone[ip] = best
+    end
+    bad = [ip for ip in IP if !(ip_zone[ip] in Z)]
+    isempty(bad) || error("park(s) $(bad) mapped to a zone with no grid generators: $([ip_zone[i] for i in bad]); grid zones are $(Z)")
+    isempty(multi) || @info "$(length(multi)) park(s) have generators in more than one zone; each is mapped to one zone (see ip_zone_map.csv in the results): $(first(multi, 10))$(length(multi) > 10 ? ", ..." : "")"
+    return ip_zone, multi
+end
+
+# A4: distance from each park to the grid (km) and annualized connection cost (USD/MW-yr).
+function connection_costs(ip_generators::DataFrame, IP, lines::DataFrame, opts)
+    dist = Dict{Int,Float64}()
+    has_hub = "hubdist" in names(ip_generators)
+    all_d = has_hub ? Float64[x for x in ip_generators.hubdist if !ismissing(x)] : Float64[]
+    fallback_d = isempty(all_d) ? 0.0 : _median(all_d)
+    for ip in IP
+        rows = findall(x -> !ismissing(x) && x == ip, ip_generators.Industrial_Park)
+        d = Float64[]
+        if has_hub
+            existing = [i for i in rows if coalesce(ip_generators.Existing_Cap_MW[i], 0.0) > 0]
+            for i in (isempty(existing) ? rows : existing)
+                ismissing(ip_generators.hubdist[i]) || push!(d, Float64(ip_generators.hubdist[i]))
+            end
+        end
+        dist[ip] = (isempty(d) ? fallback_d : _median(d)) + Float64(opts["conn_extra_km"])
+    end
+    per_km = opts["conn_cost_usd_per_mw_km_yr"]
+    source = "config"
+    if per_km === nothing
+        ok = [(c, k) for (c, k) in zip(lines.Line_Reinforcement_Cost_per_MWyr, lines.distance_km)
+              if !ismissing(c) && !ismissing(k) && k > 0]
+        if isempty(ok)
+            per_km = Float64(opts["conn_cost_fallback_usd_per_mw_km_yr"]); source = "fallback (no network.csv)"
+        else
+            per_km = _median([c / k for (c, k) in ok]); source = "median of network.csv"
+        end
+    end
+    mult = Float64(opts["conn_cost_multiplier"])
+    sub = Float64(opts["conn_substation_usd_per_mw_yr"])
+    cost = Dict(ip => mult * (Float64(per_km) * dist[ip] + sub) for ip in IP)
+    return dist, cost, (usd_per_mw_km_yr = Float64(per_km), source = source)
+end
+
+function input_data(filepath; opts = resolve_options())
 
     #GRID
     #Generators
@@ -101,6 +208,10 @@ function input_data(filepath)
     #Fuel - same data will be used for industrial park generators
     #read fuels data
     fuels = DataFrame(CSV.File(joinpath(filepath, "fuels_data.csv")));
+    apply_fuel_overrides!(fuels, opts["fuel_overrides"])
+    for m in check_fuels(fuels)
+        @warn "fuels_data.csv: $(m)"
+    end
 
     #Lines
     #reading network data
@@ -141,6 +252,7 @@ function input_data(filepath)
         # Start-up CO2 emissions (tCO2/start/MW) = fuel CO2 content (tCO2/MMBtu) * start up fuel use (MMBtu/start/MW) 
         generators.CO2_Per_Start[g] = fuels[fuels.Fuel.==generators.Fuel[g],:CO2_content_tons_per_MMBtu][1]*generators.Start_Fuel_MMBTU_per_MW[g]
     end
+    annualize_costs!(generators, opts)
     
     #INDUSTRIAL PARKS
     #Industrial Park Generators
@@ -251,6 +363,55 @@ function input_data(filepath)
         # Start-up CO2 emissions (tCO2/start/MW) = fuel CO2 content (tCO2/MMBtu) * start up fuel use (MMBtu/start/MW) 
         ip_generators.CO2_Per_Start[g] = fuels[fuels.Fuel.==ip_generators.Fuel[g],:CO2_content_tons_per_MMBtu][1]*ip_generators.Start_Fuel_MMBTU_per_MW[g]
     end
+    annualize_costs!(ip_generators, opts)
+
+    # A5: process heat. v1 used the electric heat rate for heat; v2 uses a boiler
+    # (3.412 MMBtu/MWh-th / efficiency) unless the table gives
+    # Heat_Rate_Heat_MMBTU_per_MWh. ip_heat_factor scales heat in the plant's
+    # output limits so that capacity is a fuel-input limit (1.0 in v1).
+    eff = Float64(opts["heat_boiler_efficiency"])
+    n_ip = length(IP_G)
+    ip_generators.Var_Cost_Heat   = zeros(Float64, n_ip)
+    ip_generators.CO2_Rate_Heat   = zeros(Float64, n_ip)
+    ip_generators.Heat_Rate_Heat  = zeros(Float64, n_ip)
+    ip_heat_factor = ones(Float64, n_ip)
+    for g in IP_G
+        hr_e = Float64(ip_generators.Heat_Rate_MMBTU_per_MWh[g])
+        hr_h = if "Heat_Rate_Heat_MMBTU_per_MWh" in names(ip_generators) && !ismissing(ip_generators.Heat_Rate_Heat_MMBTU_per_MWh[g])
+            Float64(ip_generators.Heat_Rate_Heat_MMBTU_per_MWh[g])
+        elseif eff > 0
+            3.412 / eff
+        else
+            hr_e
+        end
+        fuel_row = fuels.Fuel .== ip_generators.Fuel[g]
+        ip_generators.Heat_Rate_Heat[g] = hr_h
+        ip_generators.Var_Cost_Heat[g] = ip_generators.Var_OM_Cost_per_MWh[g] + fuels[fuel_row, :Cost_per_MMBtu][1] * hr_h
+        ip_generators.CO2_Rate_Heat[g] = fuels[fuel_row, :CO2_content_tons_per_MMBtu][1] * hr_h
+        ip_heat_factor[g] = (eff > 0 && hr_e > 0) ? hr_h / hr_e : 1.0
+    end
+
+    # heat demand: per-park heat-to-power ratios (ip_heat_to_power.csv:
+    # Industrial_Park, ratio) replace the file's profile; then a global scale
+    if nrow(ip_demandheat) > 0 && !isempty(IP)
+        for c in names(ip_demandheat)
+            ip_demandheat[!, c] = Float64.(ip_demandheat[!, c])
+        end
+        if isfile(joinpath(filepath, "ip_heat_to_power.csv"))
+            hp = DataFrame(CSV.File(joinpath(filepath, "ip_heat_to_power.csv")))
+            for r in eachrow(hp)
+                col = "demand_ip$(Int(r.Industrial_Park))"
+                col in names(ip_demandheat) || continue
+                ip_demandheat[!, col] = Float64(r.ratio) .* Float64.(ip_demand[!, col])
+            end
+        end
+        scale = Float64(opts["heat_demand_scale"])
+        if scale != 1.0
+            for c in names(ip_demandheat)
+                ip_demandheat[!, c] .*= scale
+            end
+        end
+    end
     
     #SUBSET DEFINITIONS
 
@@ -335,6 +496,22 @@ function input_data(filepath)
     #subset of all IP storage resources
     IP_STOR = intersect(ip_generators.R_ID[ip_generators.STOR.==1], IP_G)
 
+    # A3 park -> zone; A4 connection distance and cost
+    ip_zone, ip_multizone = isempty(IP) ? (Dict{Int,Int}(), Int[]) : park_zones(ip_generators, IP, Z, filepath)
+    ip_conn_km, ip_conn_cost, conn_basis = connection_costs(ip_generators, IP, lines, opts)
+
+    # R3.7 captive units not yet built, treated as avoidable when requested
+    pipeline_status = lowercase.(String.(opts["pipeline_statuses"]))
+    IP_PIPELINE = if opts["pipeline_avoidable"] && "status" in names(ip_generators)
+        [g for g in IP_UC_OLD if !ismissing(ip_generators.status[g]) &&
+                                 lowercase(strip(String(ip_generators.status[g]))) in pipeline_status]
+    else
+        Int[]
+    end
+    # annualized capital of those units, charged on the capacity kept
+    ip_pipeline_capex = Dict(g => Float64(ip_generators.Inv_Cost_Overnight_per_MW[g]) * ip_generators.CRF[g]
+                             for g in IP_PIPELINE)
+
 
     return (
         generators = generators,
@@ -381,7 +558,16 @@ function input_data(filepath)
         IP_UC_NEW = IP_UC_NEW,
         IP_ED_OLD = IP_ED_OLD,
         IP_ED_NEW = IP_ED_NEW,
-        IP_STOR = IP_STOR
+        IP_STOR = IP_STOR,
+        ip_heat_factor = ip_heat_factor,
+        ip_zone = ip_zone,
+        ip_multizone = ip_multizone,
+        ip_conn_km = ip_conn_km,
+        ip_conn_cost = ip_conn_cost,
+        conn_basis = conn_basis,
+        IP_PIPELINE = IP_PIPELINE,
+        ip_pipeline_capex = ip_pipeline_capex,
+        opts = opts
         )
     
 end
