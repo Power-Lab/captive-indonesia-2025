@@ -50,6 +50,7 @@ function build_case(island, weeks::Vector{Int}, tier_gw::Union{Nothing,Float64};
     for f in readdir(src)
         if f in TIME_FILES
             df = DataFrame(CSV.File(joinpath(src, f)))[rows, :]
+            "r_id" in names(df) && (df.r_id = collect(1:nrow(df)))   # the model indexes time by r_id
             if f in ("demand.csv", "ip_demand.csv")
                 k = length(weeks); n = length(rows)
                 df.Rep_Periods = Union{Missing,Int}[i == 1 ? k : missing for i in 1:n]
@@ -88,12 +89,13 @@ const SCEN = Dict(  # Grid, Captive, gridaccess
 function metrics(s)
     inp = s.inputs; w = inp.sample_weight
     wsum(x, i) = sum(w[k] * value(x[t, i]) for (k, t) in enumerate(inp.T); init = 0.0)
-    gt = inp.generators.technology; it = inp.ip_generators.technology
+    gt = String.(coalesce.(inp.generators.technology, "")); it = String.(coalesce.(inp.ip_generators.technology, ""))
     gcap(tech) = sum((value(s.CAP[g]) for g in inp.G if gt[g] == tech); init = 0.0)
-    inew(tech) = sum((value(s.IP_CAP[g]) for g in inp.IP_G if it[g] == tech && inp.ip_generators.New_Build[g] == 1); init = 0.0)
+    inew(tech) = sum((value(s.IP_CAP[g]) for g in inp.IP_G if it[g] == tech && coalesce(inp.ip_generators.New_Build[g], 0) == 1); init = 0.0)
     retired = sum((inp.ip_generators.Existing_Cap_MW[g] - value(s.IP_CAP[g]) for g in inp.IP_UC_OLD); init = 0.0)
     imp = s.IP_IMPORT isa AbstractArray ? sum(wsum(s.IP_IMPORT, ip) for ip in inp.IP; init = 0.0) : 0.0
-    ipdem = sum(w[k] * inp.ip_demand[k, j] for k in eachindex(inp.T), j in 1:ncol(inp.ip_demand); init = 0.0)
+    ipdem = (isempty(inp.IP) || nrow(inp.ip_demand) == 0) ? 0.0 :
+        sum(w[k] * inp.ip_demand[k, j] for k in eachindex(inp.T), j in 1:ncol(inp.ip_demand); init = 0.0)
     captive_gen = sum(wsum(s.IP_GEN, g) for g in inp.IP_G; init = 0.0)
     captive_coal = sum(wsum(s.IP_GEN, g) for g in inp.IP_UC; init = 0.0)
     ip_nse = sum(w[k] * value(s.IP_NSE[t, sg, ip]) for (k, t) in enumerate(inp.T), sg in inp.IP_S, ip in inp.IP; init = 0.0)

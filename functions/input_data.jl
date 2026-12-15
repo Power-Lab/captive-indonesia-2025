@@ -421,6 +421,13 @@ function input_data(filepath; opts = resolve_options())
             end
         end
     end
+    # sensitivity on park electricity demand (R3.3/R3.4: process energy as electricity)
+    escale = Float64(opts["ip_electricity_scale"])
+    if escale != 1.0 && nrow(ip_demand) > 0
+        for c in names(ip_demand)
+            ip_demand[!, c] = Float64.(ip_demand[!, c]) .* escale
+        end
+    end
     
     #SUBSET DEFINITIONS
 

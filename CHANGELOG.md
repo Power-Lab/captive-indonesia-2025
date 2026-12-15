@@ -66,6 +66,10 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
   connection and pipeline cost components, model options in `run_info.json`.
 - `ip_storage_results.csv` was written empty in v1 (a broadcasting error caught
   by a try/catch); fixed.
+- Sensitivity options: `carbon_price_usd_per_t`, `fuel_price_multiplier`,
+  `capex_multiplier`, `line_cost_multiplier`, `ip_electricity_scale`.
+- `scripts/smoke_suite.jl`: smoke-scale production and sensitivity runs (one or
+  a few sampled days, LP).
 - `test/runtests.jl`: one-day Sulawesi LP checks of the corrections and scenario
   ordering.
 

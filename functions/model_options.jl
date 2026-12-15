@@ -54,6 +54,7 @@ const V2_DEFAULTS = Dict{String,Any}(
     "fuel_price_multiplier"      => Dict{String,Any}(),  # fuel name => multiplier, e.g. {"coal": 1.3}
     "capex_multiplier"           => Dict{String,Any}(),  # technology, "re" or "storage" => multiplier on overnight capex
     "line_cost_multiplier"       => 1.0,      # inter-zone reinforcement cost (not park connections)
+    "ip_electricity_scale"       => 1.0,      # multiplies park electricity demand
 )
 
 const V1_OVERRIDES = Dict{String,Any}(
