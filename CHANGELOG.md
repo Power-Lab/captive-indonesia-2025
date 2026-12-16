@@ -68,6 +68,12 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
   by a try/catch); fixed.
 - Sensitivity options: `carbon_price_usd_per_t`, `fuel_price_multiplier`,
   `capex_multiplier`, `line_cost_multiplier`, `ip_electricity_scale`.
+- `reserve_margin` (with `capacity_credit`, `storage_credit_hours`): grid-side
+  planning reserve margin; grid firm capacity covers (1 + margin) x (grid load +
+  park imports) every hour. Parks carry no margin and cannot export.
+- `heat_rate_overrides`: the inputs give grid biomass and biogas a heat rate of 0
+  (free fuel), which made them the cheapest firm supply once capital was
+  annualized. Smoke tests use 12.6 MMBtu/MWh (placeholder; source it).
 - `scripts/smoke_suite.jl`: smoke-scale production and sensitivity runs (one or
   a few sampled days, LP).
 - `test/runtests.jl`: one-day Sulawesi LP checks of the corrections and scenario

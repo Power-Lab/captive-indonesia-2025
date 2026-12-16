@@ -738,6 +738,31 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     @expression(CE, ePipelineCapex,
         sum(inputs.ip_pipeline_capex[g]*vIP_CAP[g] for g in inputs.IP_PIPELINE));
 
+    # Planning reserve margin on the grid side only (v2 option; 0 = off). Grid
+    # firm capacity must cover (1 + margin) x the load the grid serves in every
+    # hour: its own demand plus park imports where parks are connected. Parks
+    # carry no margin of their own and cannot export, so park capacity never
+    # counts toward the grid's reserve.
+    rm = Float64(opts["reserve_margin"])
+    if rm > 0
+        cc = Dict(lowercase(String(k)) => Float64(v) for (k, v) in opts["capacity_credit"])
+        credit(t) = get(cc, lowercase(String(coalesce(t, ""))), 1.0)
+        hrs = Float64(opts["storage_credit_hours"])
+        @variable(CE, vFIRM_STOR[inputs.STOR] >= 0)
+        @constraint(CE, cFirmStorP[g in inputs.STOR], vFIRM_STOR[g] <= vCAP[g])
+        @constraint(CE, cFirmStorE[g in inputs.STOR], hrs * vFIRM_STOR[g] <= vE_CAP[g])
+        @expression(CE, eGridFirm,
+            sum(credit(inputs.generators.technology[g]) * vCAP[g] for g in setdiff(inputs.G, inputs.STOR); init = AffExpr(0.0)) +
+            sum(vFIRM_STOR[g] for g in inputs.STOR; init = AffExpr(0.0)))
+        grid_load = [sum(Float64(inputs.demand[k, z]) for z in eachindex(inputs.Z)) for k in eachindex(inputs.T)]
+        if Grid && import_mode == :coupled
+            @constraint(CE, cGridReserve[(k, t) in collect(enumerate(inputs.T))],
+                eGridFirm >= (1 + rm) * (grid_load[k] + sum(vIP_IMPORT[t, ip] for ip in inputs.IP; init = AffExpr(0.0))))
+        else
+            @constraint(CE, cGridReserve, eGridFirm >= (1 + rm) * maximum(grid_load))
+        end
+    end
+
     @expression(CE, eCostObjective,
     eFixedCostsGeneration + eFixedCostsIPGeneration + 
     eFixedCostsStorage + eIPFixedCostsStorage +

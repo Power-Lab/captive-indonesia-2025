@@ -143,6 +143,18 @@ function connection_costs(ip_generators::DataFrame, IP, lines::DataFrame, opts)
     return dist, cost, (usd_per_mw_km_yr = Float64(per_km), source = source)
 end
 
+# heat-rate overrides for technologies whose table heat rate is 0 or missing
+function apply_heat_rate_overrides!(df::DataFrame, overrides)
+    (isempty(overrides) || nrow(df) == 0) && return df
+    df.Heat_Rate_MMBTU_per_MWh = Float64.(coalesce.(df.Heat_Rate_MMBTU_per_MWh, 0.0))
+    tech = lowercase.(String.(coalesce.(df.technology, "")))
+    for (t, hr) in overrides
+        sel = (tech .== lowercase(String(t))) .& (df.Heat_Rate_MMBTU_per_MWh .<= 0)
+        df.Heat_Rate_MMBTU_per_MWh[sel] .= Float64(hr)
+    end
+    return df
+end
+
 function input_data(filepath; opts = resolve_options())
 
     #GRID
@@ -249,6 +261,7 @@ function input_data(filepath; opts = resolve_options())
     generators.Start_Cost = zeros(Float64, size(G,1))
     generators.CO2_Per_Start = zeros(Float64, size(G,1))
     
+    apply_heat_rate_overrides!(generators, opts["heat_rate_overrides"])
     for g in G
         # Variable cost ($/MWh) = variable O&M ($/MWh) + fuel cost ($/MMBtu) * heat rate (MMBtu/MWh)
         generators.Var_Cost[g] = generators.Var_OM_Cost_per_MWh[g] +
@@ -360,6 +373,7 @@ function input_data(filepath; opts = resolve_options())
     ip_generators.Start_Cost = zeros(Float64, size(IP_G,1))
     ip_generators.CO2_Per_Start = zeros(Float64, size(IP_G,1))
 
+    apply_heat_rate_overrides!(ip_generators, opts["heat_rate_overrides"])
     for g in IP_G
         # Variable cost ($/MWh) = variable O&M ($/MWh) + fuel cost ($/MMBtu) * heat rate (MMBtu/MWh)
         ip_generators.Var_Cost[g] = ip_generators.Var_OM_Cost_per_MWh[g] +

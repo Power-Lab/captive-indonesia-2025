@@ -55,6 +55,15 @@ const V2_DEFAULTS = Dict{String,Any}(
     "capex_multiplier"           => Dict{String,Any}(),  # technology, "re" or "storage" => multiplier on overnight capex
     "line_cost_multiplier"       => 1.0,      # inter-zone reinforcement cost (not park connections)
     "ip_electricity_scale"       => 1.0,      # multiplies park electricity demand
+    # technology => heat rate (MMBtu/MWh) where the input table has 0 or missing,
+    # e.g. {"biomass": 12.6}; v1/v2 inputs give biomass and biogas a heat rate of 0
+    "heat_rate_overrides"        => Dict{String,Any}(),
+    # planning reserve margin on the grid side: grid firm capacity >= (1 + margin)
+    # x (grid load + park imports) in every hour; no park-side requirement (0 = off)
+    "reserve_margin"             => 0.0,
+    "capacity_credit"            => Dict{String,Any}("solar" => 0.0, "wind" => 0.1,
+                                        "hydropower" => 0.5, "hydropower_mini" => 0.5),  # others 1.0
+    "storage_credit_hours"       => 4.0,      # storage counts min(power, energy / hours)
 )
 
 const V1_OVERRIDES = Dict{String,Any}(
