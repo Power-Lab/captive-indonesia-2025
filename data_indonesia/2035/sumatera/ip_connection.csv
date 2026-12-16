@@ -1,0 +1,19 @@
+Industrial_Park,site_id,substation,kv,distance_km,sea_crossing
+1,solusi-bangun-andalas-lhoknga,Gardu Induk Lamreung,150,12.5,0
+2,medan-steel-mill,Gardu Induk Mabar,150,0.5,0
+4,sintong-abadi,Gardu Induk Kisaran,150,7.3,0
+5,toba-pulp-lestari,Gardu Induk Porsea,150,1.2,0
+6,galang-batang-sez,Gardu Induk Kijang,150,6.2,0
+7,perawang-mill,Gardu Induk Perawang,500,8.6,0
+8,rempang-eco-city,Gardu Induk Tanjung Sauh,150,19.2,0
+9,kilang-pertamina-indonesia,Gardu Induk Dumai,150,7.2,0
+10,pt-pulau-sambu-kuala-enok,Gardu Induk Tembilahan,150,34.2,0
+11,sari-dumai-oleo,Gardu Induk Dumai,150,12.3,0
+12,pt-tianshan-alumina,Gardu Induk Muara Sabak,150,109.9,1
+13,sinar-mas-jambi-lontar,Gardu Induk Pelabuhan Dagang,150,16.8,0
+14,indonesia-fibreboard-industry,GITET Bayung Lencir,275,9.7,0
+15,laju-perdana-indah,GITET Gumawang,275,22.0,0
+16,palembang-pusri,Gardu Induk Kayu Agung,150,46.4,0
+17,tanjungenim-lestari-pulp-paper,Gardu Induk Pendopo,150,5.9,0
+18,bukit-asam-tanjung-enim,GITET Muara Enim,275,31.7,0
+19,bukit-asam-tarahan-port,Gardu Induk Teluk Betung,150,12.6,0

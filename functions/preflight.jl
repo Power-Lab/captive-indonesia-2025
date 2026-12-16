@@ -86,8 +86,12 @@ function clean_settings(clean::AbstractString)
         return (CO2_constraint = false, RE_constraint = false)
     elseif clean == "clean"
         return (CO2_constraint = true, RE_constraint = true)
+    elseif clean == "refloor"
+        # grid renewables floor (RE_limit) without the grid CO2 cap: grid trajectories
+        # 0.34 (JETP Joint Statement, 2022) and 0.44 (CIPP, 2023)
+        return (CO2_constraint = false, RE_constraint = true)
     end
-    error("Unknown clean flag: $(clean). Valid values: reference, clean")
+    error("Unknown clean flag: $(clean). Valid values: reference, clean, refloor")
 end
 
 const CORE_INPUT_FILES = ("generators.csv", "demand.csv", "generators_variability.csv", "fuels_data.csv")

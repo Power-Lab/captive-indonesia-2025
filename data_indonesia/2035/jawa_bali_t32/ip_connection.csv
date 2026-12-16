@@ -1,0 +1,20 @@
+Industrial_Park,site_id,substation,kv,distance_km,sea_crossing
+1,kiec,Gardu Induk Polyprima,150,0.9,0
+2,cemindo-gemilang,Gardu Induk Bayah,150,0.6,0
+3,cilegon-ptip,Gardu Induk Polyprima,150,0.1,0
+4,indah-kiat-serang,Gardu Induk Indah Kiat (IKPP),150,0.5,0
+6,kiec,Gardu Induk Polyprima,150,0.9,0
+7,sentra-usahatama-jaya,Gardu Induk Indoferro,150,1.8,0
+8,bip,Gardu Induk KTT MNA Cilegon,150,4.8,0
+9,berkah-manis-makmur,Gardu Induk Lautan Baja Indonesia,150,3.4,0
+10,kiec,Gardu Induk Polyprima,150,0.9,0
+11,pt-dian-swastatika-sentosa-tangerang,GIS Alam Sutera,150,3.3,0
+12,bandung-indosyntec,GIS Dayeuhkolot,150,1.4,0
+13,jie,Gardu Induk Fajar,150,0.1,0
+14,indo-bharat-rayon,Gardu Induk Jatiluhur,150,3.7,0
+15,pindo-deli-ii-2,Gardu Induk Kutamekar,150,0.2,0
+16,purwakarta-indorama,Gardu Induk Indorama,150,1.0,0
+17,south-pasific-viscose-power-plant-1,Gardu Induk Jatiluhur,150,2.5,0
+18,aspek-kumbong,GITET Cibinong,500,4.6,0
+20,pt-rayon-utama-makmur,Gardu Induk Rayon Utama Makmur,150,0.6,0
+21,tkfc,Gardu Induk Ajinomoto,150,2.8,0
