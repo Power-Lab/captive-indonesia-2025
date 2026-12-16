@@ -70,6 +70,12 @@ const V2_DEFAULTS = Dict{String,Any}(
     "capacity_credit"            => Dict{String,Any}("solar" => 0.0, "wind" => 0.1,
                                         "hydropower" => 0.5, "hydropower_mini" => 0.5),  # others 1.0
     "storage_credit_hours"       => 4.0,      # storage counts min(power, energy / hours)
+    # A6  existing inter-zone lines: v1 charged every existing MW the annualized
+    # reinforcement cost each year (and new MW twice) while retirement was free, so
+    # the model retired 84-98 % of existing inter-zone capacity on Jawa-Bali,
+    # Kalimantan, Sulawesi and Sumatera. v2: no annual charge on line capacity
+    # (no line O&M rate is documented for these inputs) and existing lines are kept.
+    "existing_lines_kept"        => true,
 )
 
 const V1_OVERRIDES = Dict{String,Any}(
@@ -79,6 +85,7 @@ const V1_OVERRIDES = Dict{String,Any}(
     "connection_cost"           => false,
     "heat_boiler_efficiency"    => 0.0,
     "storage_min_duration_h"    => 0.0,
+    "existing_lines_kept"       => false,
 )
 
 function resolve_options(cfg::AbstractDict)

@@ -266,8 +266,10 @@ function input_data(filepath; opts = resolve_options())
     #reading network data
     if isfile(joinpath(filepath, "network.csv"))
         lines = DataFrame(CSV.File(joinpath(filepath, "network.csv")));
-        #fixed O&M costs for lines
-        lines.Line_Fixed_Cost_per_MW_yr = lines.Line_Reinforcement_Cost_per_MWyr
+        #fixed O&M costs for lines: v1 used the annualized reinforcement (investment) cost,
+        #charged on every existing MW; v2 (existing_lines_kept) charges none
+        lines.Line_Fixed_Cost_per_MW_yr = opts["existing_lines_kept"] ? zeros(Float64, nrow(lines)) :
+            Float64.(lines.Line_Reinforcement_Cost_per_MWyr)
         #set of all lines
         L = convert(Array{Int64}, lines.r_id);
     else

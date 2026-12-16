@@ -68,9 +68,11 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         set_upper_bound(vNEW_CAP_ED[g], inputs.generators.Max_Cap_MW[g])
     end
 
-    #set upper bounds on transmission capacity expansion
+    #set upper bounds on transmission capacity expansion; with existing_lines_kept (v2)
+    #existing lines cannot be retired
     for l in inputs.L
         set_upper_bound(vNEW_T_CAP[l], inputs.lines.Line_Max_Reinforcement_MW[l])
+        opts["existing_lines_kept"] && fix(vRET_T_CAP[l], 0.0; force = true)
     end
 
     #operational decision variables
