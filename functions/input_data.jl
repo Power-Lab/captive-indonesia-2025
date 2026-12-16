@@ -195,6 +195,7 @@ function input_data(filepath; opts = resolve_options())
 
     #set of zones
     Z = convert(Array{Int64}, unique(collect(skipmissing(generators.Zone))));
+    opts["zones_sorted"] && sort!(Z)   # A7: demand columns are indexed by zone number
 
     #Demand
     #reading reference demand input data

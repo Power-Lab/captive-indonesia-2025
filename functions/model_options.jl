@@ -76,6 +76,10 @@ const V2_DEFAULTS = Dict{String,Any}(
     # Kalimantan, Sulawesi and Sumatera. v2: no annual charge on line capacity
     # (no line O&M rate is documented for these inputs) and existing lines are kept.
     "existing_lines_kept"        => true,
+    # A7  sort the zone set: v1 took zones in generators.csv order and then indexed the
+    # demand columns (selected in that order) by zone number, which moved demand between
+    # zones wherever the file order is not 1..n (Jawa-Bali: 1,2,3,4,6,7,5)
+    "zones_sorted"               => true,
 )
 
 const V1_OVERRIDES = Dict{String,Any}(
@@ -86,6 +90,7 @@ const V1_OVERRIDES = Dict{String,Any}(
     "heat_boiler_efficiency"    => 0.0,
     "storage_min_duration_h"    => 0.0,
     "existing_lines_kept"       => false,
+    "zones_sorted"              => false,
 )
 
 function resolve_options(cfg::AbstractDict)
