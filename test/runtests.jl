@@ -75,7 +75,7 @@ case = small_case("sulawesi")
     @test inp.ip_heat_factor[coal] ≈ (3.412 / 0.85) / inp.ip_generators.Heat_Rate_MMBTU_per_MWh[coal]
     # A4: connection cost positive where the park is away from the grid
     @test all(v >= 0 for v in values(inp.ip_conn_cost))
-    @test inp.conn_basis.source == "median of network.csv"
+    @test inp.conn_basis.source == "RUPTL 2025-2034 average via citra-site"
 end
 
 res = Dict(s => run_case(case, s) for s in ("captive", "gridcaptive", "gridaccess"))

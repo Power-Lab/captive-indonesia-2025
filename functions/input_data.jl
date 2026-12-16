@@ -110,8 +110,18 @@ function park_zones(ip_generators::DataFrame, IP, Z, filepath)
 end
 
 # A4: distance from each park to the grid (km) and annualized connection cost (USD/MW-yr).
-function connection_costs(ip_generators::DataFrame, IP, lines::DataFrame, opts)
+function connection_costs(ip_generators::DataFrame, IP, lines::DataFrame, opts; filepath = "")
     dist = Dict{Int,Float64}()
+    no_conn = Int[]
+    # ip_connection.csv (scripts/build_ip_connection.py, from citra-site):
+    # straight-line km to the nearest PLN substation of 150 kV and above
+    tab = Dict{Int,Tuple{Float64,Bool}}()
+    f = joinpath(filepath, "ip_connection.csv")
+    if !isempty(filepath) && isfile(f)
+        for r in CSV.File(f)
+            tab[Int(r.Industrial_Park)] = (Float64(r.distance_km), coalesce(r.sea_crossing, 0) == 1)
+        end
+    end
     has_hub = "hubdist" in names(ip_generators)
     all_d = has_hub ? Float64[x for x in ip_generators.hubdist if !ismissing(x)] : Float64[]
     fallback_d = isempty(all_d) ? 0.0 : _median(all_d)
@@ -124,10 +134,28 @@ function connection_costs(ip_generators::DataFrame, IP, lines::DataFrame, opts)
                 ismissing(ip_generators.hubdist[i]) || push!(d, Float64(ip_generators.hubdist[i]))
             end
         end
-        dist[ip] = (isempty(d) ? fallback_d : _median(d)) + Float64(opts["conn_extra_km"])
+        if haskey(tab, ip)
+            km, sea = tab[ip]
+            dist[ip] = km + Float64(opts["conn_extra_km"])
+            sea_rule = opts["conn_sea_crossing"]
+            if sea && sea_rule == "exclude"
+                push!(no_conn, ip)
+            elseif sea
+                dist[ip] *= Float64(sea_rule)          # a cost multiplier for a cable route
+            end
+        else
+            dist[ip] = (isempty(d) ? fallback_d : _median(d)) + Float64(opts["conn_extra_km"])
+        end
     end
     per_km = opts["conn_cost_usd_per_mw_km_yr"]
     source = "config"
+    if per_km === nothing && opts["conn_cost_usd_per_km"] !== nothing
+        # citra-site / RUPTL 2025-2034: about US$0.5 million per km of new line and
+        # substations, spread over an assumed line rating, annualized at the WACC
+        per_km = Float64(opts["conn_cost_usd_per_km"]) / Float64(opts["conn_line_mw"]) *
+                 crf(Float64(opts["wacc"]), Float64(opts["conn_lifetime_yr"]))
+        source = "RUPTL 2025-2034 average via citra-site"
+    end
     if per_km === nothing
         ok = [(c, k) for (c, k) in zip(lines.Line_Reinforcement_Cost_per_MWyr, lines.distance_km)
               if !ismissing(c) && !ismissing(k) && k > 0]
@@ -140,7 +168,7 @@ function connection_costs(ip_generators::DataFrame, IP, lines::DataFrame, opts)
     mult = Float64(opts["conn_cost_multiplier"])
     sub = Float64(opts["conn_substation_usd_per_mw_yr"])
     cost = Dict(ip => mult * (Float64(per_km) * dist[ip] + sub) for ip in IP)
-    return dist, cost, (usd_per_mw_km_yr = Float64(per_km), source = source)
+    return dist, cost, (usd_per_mw_km_yr = Float64(per_km), source = source, no_connection = no_conn)
 end
 
 # heat-rate overrides for technologies whose table heat rate is 0 or missing
@@ -528,7 +556,7 @@ function input_data(filepath; opts = resolve_options())
 
     # A3 park -> zone; A4 connection distance and cost
     ip_zone, ip_multizone = isempty(IP) ? (Dict{Int,Int}(), Int[]) : park_zones(ip_generators, IP, Z, filepath)
-    ip_conn_km, ip_conn_cost, conn_basis = connection_costs(ip_generators, IP, lines, opts)
+    ip_conn_km, ip_conn_cost, conn_basis = connection_costs(ip_generators, IP, lines, opts; filepath = filepath)
     # inter-zone reinforcement sensitivity, applied after the connection cost basis
     lm = Float64(opts["line_cost_multiplier"])
     if lm != 1.0 && nrow(lines) > 0

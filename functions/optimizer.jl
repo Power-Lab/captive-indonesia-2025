@@ -9,15 +9,24 @@
 #   import_mode :coupled      park imports are served by the grid (S2, S4)
 #               :tariff_only  parks buy at the tariff; the grid does not see the
 #                             imports (step 1 of S3b, scenario "gridaccess")
+#               :tariff_existing  parks buy at the tariff from what the grid's
+#                             own plan can spare: imports enter the grid balance
+#                             but grid capacity is fixed (S3b step 1)
 #   fixed_imports  matrix [t, ip] of import MW to fix (step 2 of S3b), or nothing
+#   fixed_grid  (CAP, E_CAP, T_CAP) dicts: freeze grid generation, storage and
+#               transmission capacity at a plan made without captive load
+#   grid_cost_weight  scales grid operating costs in the objective (S3b step 1:
+#               parks decide on the tariff, not on PLN's marginal cost)
 # Model corrections (v2.0) are read from inputs.opts; see model_options.jl.
 function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constraint, RE_limit, Grid, Captive, ImportPrice, NoCoal, CO235reduction, BAUCO2emissions;
                             solver::AbstractString = "highs", relax_uc::Bool = false,
                             time_limit::Real = 3 * 24 * 60 * 60,
-                            import_mode::Symbol = :coupled, fixed_imports = nothing)
+                            import_mode::Symbol = :coupled, fixed_imports = nothing,
+                            fixed_grid = nothing, grid_cost_weight::Real = 1.0)
 
     opts = inputs.opts
-    import_mode in (:coupled, :tariff_only) || error("import_mode must be :coupled or :tariff_only, got $(import_mode)")
+    import_mode in (:coupled, :tariff_only, :tariff_existing) || error("import_mode must be :coupled, :tariff_only or :tariff_existing, got $(import_mode)")
+    grid_sees_imports = Grid && import_mode in (:coupled, :tariff_existing)
     tariff = opts["tariff_usd_per_mwh"] === nothing ? Float64(ImportPrice) : Float64(opts["tariff_usd_per_mwh"])
 
     CE = make_solver(solver; mipgap = mipgap, time_limit = time_limit)
@@ -132,6 +141,19 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         @constraint(CE, cIPStorNoDump[t in inputs.T, g in inputs.IP_STOR], vIP_CHARGE[t,g] + vIP_GEN[t,g] <= vIP_CAP[g])
     end
 
+    # S3b: grid capacity frozen at the grid's own plan (made without captive load)
+    if fixed_grid !== nothing
+        for g in inputs.G
+            fix(vCAP[g], max(0.0, fixed_grid.CAP[g]); force = true)
+        end
+        for g in inputs.STOR
+            fix(vE_CAP[g], max(0.0, fixed_grid.E_CAP[g]); force = true)
+        end
+        for l in inputs.L
+            fix(vT_CAP[l], max(0.0, fixed_grid.T_CAP[l]); force = true)
+        end
+    end
+
     # S3b step 2: imports fixed to the schedule parks chose at the tariff
     if Grid && fixed_imports !== nothing
         size(fixed_imports) == (length(inputs.T), length(inputs.IP)) ||
@@ -146,13 +168,17 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         @variable(CE, vIP_CONN[inputs.IP] >= 0)
         @constraint(CE, cIPConn[t in inputs.T, ip in inputs.IP], vIP_IMPORT[t,ip] <= vIP_CONN[ip])
         @expression(CE, eIPConnCosts, sum(inputs.ip_conn_cost[ip]*vIP_CONN[ip] for ip in inputs.IP))
+        # parks whose only route to the grid is a sea crossing cannot connect
+        for ip in intersect(inputs.conn_basis.no_connection, inputs.IP)
+            fix(vIP_CONN[ip], 0.0; force = true)
+        end
     else
         vIP_CONN = nothing
         @expression(CE, eIPConnCosts, AffExpr(0.0))
     end
 
     # grid withdrawals by park imports in each zone
-    if Grid && import_mode == :coupled
+    if grid_sees_imports
         if opts["park_zone_map"]
             # A3: each park belongs to exactly one zone (inputs.ip_zone)
             @expression(CE, eZoneImport[t in inputs.T, z in inputs.Z],
@@ -731,7 +757,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     # A2 (R3.12): in coupled runs the grid generation serving imports is already
     # costed, so the tariff stays out of the system cost. It is a cost to the
     # parks only when the grid is not modelled with them (S3b step 1), or in v1.
-    import_in_objective = Grid && (import_mode == :tariff_only || opts["import_price_in_objective"])
+    import_in_objective = Grid && (import_mode in (:tariff_only, :tariff_existing) || opts["import_price_in_objective"])
     eImportInObjective = import_in_objective ? eGridImportCosts : AffExpr(0.0)
 
     # R3.7: capital of pipeline units counts only for the capacity kept
@@ -755,7 +781,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
             sum(credit(inputs.generators.technology[g]) * vCAP[g] for g in setdiff(inputs.G, inputs.STOR); init = AffExpr(0.0)) +
             sum(vFIRM_STOR[g] for g in inputs.STOR; init = AffExpr(0.0)))
         grid_load = [sum(Float64(inputs.demand[k, z]) for z in eachindex(inputs.Z)) for k in eachindex(inputs.T)]
-        if Grid && import_mode == :coupled
+        if grid_sees_imports
             @constraint(CE, cGridReserve[(k, t) in collect(enumerate(inputs.T))],
                 eGridFirm >= (1 + rm) * (grid_load[k] + sum(vIP_IMPORT[t, ip] for ip in inputs.IP; init = AffExpr(0.0))))
         else
@@ -767,9 +793,9 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     eFixedCostsGeneration + eFixedCostsIPGeneration + 
     eFixedCostsStorage + eIPFixedCostsStorage +
     eFixedCostsTransmission + eImportInObjective + eIPConnCosts + ePipelineCapex +
-    eVariableCostsGrid + eVariableCostsIPED + eVariableCostsIPUC +
+    grid_cost_weight * eVariableCostsGrid + eVariableCostsIPED + eVariableCostsIPUC +
     eNSECosts + eIPNSECosts + eIPNSEHeatCosts + 
-    eStartCostsGrid + eStartCostsIP
+    grid_cost_weight * eStartCostsGrid + eStartCostsIP
         );
     
     @objective(CE, Min, eCostObjective);

@@ -74,6 +74,18 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
 - `heat_rate_overrides`: the inputs give grid biomass and biogas a heat rate of 0
   (free fuel), which made them the cheapest firm supply once capital was
   annualized. Smoke tests use 12.6 MMBtu/MWh (placeholder; source it).
+- S3b (`gridaccess`) now keeps planning fragmented: the grid plans without
+  captive load (step 0), parks buy at the tariff only what that fixed grid can
+  spare after its own load and reserve margin (step 1), and system cost is taken
+  with grid capacity still frozen (step 2). Before, step 2 let the grid replan
+  for the parks' imports.
+- Park connection cost from citra-site: straight-line km to the nearest PLN
+  substation of 150 kV and above (`ip_connection.csv`, built by
+  `scripts/build_ip_connection.py`) at the RUPTL 2025-2034 average of about
+  US$0.5 m per km of line and substations, over an assumed 200 MW line rating,
+  annualized (about 210 USD/MW-km-yr at 8%, 40 years). No cap on connection
+  capacity. Parks whose only route is a sea crossing (Obi Island in North
+  Maluku; one Sumatera park) cannot connect (`conn_sea_crossing`).
 - `scripts/smoke_suite.jl`: smoke-scale production and sensitivity runs (one or
   a few sampled days, LP).
 - `test/runtests.jl`: one-day Sulawesi LP checks of the corrections and scenario

@@ -27,7 +27,13 @@ const V2_DEFAULTS = Dict{String,Any}(
     # network.csv (Line_Reinforcement_Cost_per_MWyr / distance_km), else the
     # fallback below (median over the 2035 network files: Sulawesi 112,
     # Kalimantan 125, Sumatera 151, Jawa-Bali 203 USD/MW-km-yr)
-    "conn_cost_usd_per_mw_km_yr" => nothing,
+    "conn_cost_usd_per_mw_km_yr" => nothing,  # set to override everything below
+    # default basis: RUPTL 2025-2034 average of about US$0.5 m per km of new line
+    # and substations (as used by citra-site), over an assumed 150 kV line rating
+    "conn_cost_usd_per_km"       => 500_000.0,
+    "conn_line_mw"               => 200.0,    # assumption: MW carried per km-priced line
+    "conn_lifetime_yr"           => 40.0,
+    "conn_sea_crossing"          => "exclude",  # or a distance multiplier, e.g. 3.0
     "conn_cost_fallback_usd_per_mw_km_yr" => 150.0,
     "conn_substation_usd_per_mw_yr" => 0.0,  # TODO source a substation cost
     "conn_cost_multiplier"       => 1.0,

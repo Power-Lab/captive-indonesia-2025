@@ -43,10 +43,20 @@ function function_compiler(
     step1 = nothing
     if gridaccess
         Grid || error("scenario gridaccess needs Grid = true")
-        # S3b step 1: each park plans its own supply, buying from PLN at the
-        # tariff over its own connection; the grid does not plan for it
-        println("gridaccess step 1 of 2: parks plan against the tariff")
-        s1 = run_ce(inputs; import_mode = :tariff_only)
+        # S3b step 0: PLN plans the grid without captive load (as in S1 and S3)
+        println("gridaccess step 0 of 2: the grid plans without captive load")
+        s0 = capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constraint, RE_limit,
+            false, Captive, ImportPrice, NoCoal, CO235reduction, BAUCO2emissions;
+            solver = solver, relax_uc = relax_uc, time_limit = time_limit)
+        grid_plan = (CAP   = Dict(g => value(s0.CAP[g]) for g in inputs.G),
+                     E_CAP = Dict(g => value(s0.E_CAP[g]) for g in inputs.STOR),
+                     T_CAP = Dict(l => value(s0.T_CAP[l]) for l in inputs.L))
+        # S3b step 1: each park plans its own supply, buying at the tariff over
+        # its own connection, from whatever the grid's own plan can spare after
+        # serving grid load and holding its reserve margin. Grid operating cost
+        # is weighted down so the parks decide on the tariff, not PLN's cost.
+        println("gridaccess step 1 of 2: parks plan against the tariff and the existing grid")
+        s1 = run_ce(inputs; import_mode = :tariff_existing, fixed_grid = grid_plan, grid_cost_weight = 1e-3)
         imports = [value(s1.IP_IMPORT[t, ip]) for t in inputs.T, ip in inputs.IP]
         step1 = (objective = s1.cost,
                  tariff_payments = value(s1.GridImportCosts),
@@ -55,11 +65,12 @@ function function_compiler(
                  termination_status = s1.termination_status,
                  relative_gap = s1.relative_gap,
                  solve_time_s = s1.solve_time_s)
-        # S3b step 2: PLN then serves those imports, replanning the grid; the
-        # tariff is a transfer and stays out of the system cost
-        println("gridaccess step 2 of 2: the grid serves the parks' import schedule")
+        # S3b step 2: system cost of that outcome. Grid capacity stays at its
+        # own plan and imports at the parks' schedule; the grid redispatches at
+        # its true cost, and the tariff, a transfer, stays out of system cost
+        println("gridaccess step 2 of 2: system cost with the grid's own plan and the parks' imports")
         opts2 = copy(inputs.opts); opts2["import_price_in_objective"] = false
-        solution = run_ce(merge(inputs, (opts = opts2,)); import_mode = :coupled, fixed_imports = imports)
+        solution = run_ce(merge(inputs, (opts = opts2,)); import_mode = :coupled, fixed_imports = imports, fixed_grid = grid_plan)
     else
         solution = run_ce(inputs)
     end
