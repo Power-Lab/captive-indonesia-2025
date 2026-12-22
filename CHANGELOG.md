@@ -91,7 +91,23 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
 - `test/runtests.jl`: one-day Sulawesi LP checks of the corrections and scenario
   ordering.
 
+- Dispatch-only mode (`run_model.jl --dispatch-from results/<run>`,
+  `functions/dispatch.jl`): operates the capacities of a finished run over 8,760
+  chronological hours built from the 8 representative weeks.
+- `test_case/run_fast_test.jl`: HiGHS test with unit commitment relaxed (full-size
+  Maluku, and a small North Maluku case with industrial parks followed by its
+  8,760-hour dispatch). `Dockerfile` with the pinned environment.
+- `highs_method` and `inputs_dir` config keys.
+
 ### Known limitations (not changed)
+
+- `test_case/maluku/expected_results/` predates v2.0 and must be regenerated with
+  Gurobi; the exact Maluku test cannot pass until then.
+- Minimum down time is not enforced as written: `cDownTime` and `cIPDownTime` lack
+  the `- vCOMMIT` term, so they limit how often a unit stops but not how soon it
+  restarts. Dispatch mode keeps the same constraint for consistency.
+- Start-up CO2 is multiplied by starts but not by unit capacity (`CO2_Per_Start` is
+  per MW), so it is understated.
 
 - No operating-reserve constraint [R2.5]; text should not claim shared reserves.
 - `mipgap` default stays 1%; report the achieved gap of every run.

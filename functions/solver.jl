@@ -15,10 +15,12 @@ const SUPPORTED_SOLVERS = ("highs", "gurobi")
 Return a configured, empty `JuMP.Model` for `solver` in `("highs", "gurobi")`,
 mapping the relative MIP gap and the wall-clock limit (seconds) to each
 solver's own attribute names (`mip_rel_gap`/`time_limit` for HiGHS,
-`MIPGap`/`TimeLimit` for Gurobi). Errors on an unknown or unloaded solver.
+`MIPGap`/`TimeLimit` for Gurobi). `highs_method` ("choose", "simplex", "ipm",
+"pdlp") is HiGHS's LP algorithm and is ignored by Gurobi. Errors on an unknown or unloaded solver.
 """
 function make_solver(solver::AbstractString = "highs"; mipgap::Real = 0.01,
-                     time_limit::Real = 3 * 24 * 60 * 60, silent::Bool = false)
+                     time_limit::Real = 3 * 24 * 60 * 60, silent::Bool = false,
+                     highs_method::AbstractString = "choose")
     s = lowercase(strip(solver))
     if s == "highs"
         isdefined(@__MODULE__, :HiGHS) ||
@@ -26,6 +28,12 @@ function make_solver(solver::AbstractString = "highs"; mipgap::Real = 0.01,
         model = Model(HiGHS.Optimizer)
         set_attribute(model, "mip_rel_gap", float(mipgap))
         set_attribute(model, "time_limit", float(time_limit))
+        # LP method. "ipm" (interior point, no crossover) is much faster than the
+        # default simplex on the full-size relaxed cases; no effect on the MILP itself
+        if highs_method != "choose"
+            set_attribute(model, "solver", highs_method)
+            highs_method == "ipm" && set_attribute(model, "run_crossover", "off")
+        end
     elseif s == "gurobi"
         isdefined(@__MODULE__, :Gurobi) ||
             error("Gurobi.jl is not loaded. run_model.jl imports it when the config sets " *

@@ -29,7 +29,8 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     grid_sees_imports = Grid && import_mode in (:coupled, :tariff_existing)
     tariff = opts["tariff_usd_per_mwh"] === nothing ? Float64(ImportPrice) : Float64(opts["tariff_usd_per_mwh"])
 
-    CE = make_solver(solver; mipgap = mipgap, time_limit = time_limit)
+    CE = make_solver(solver; mipgap = mipgap, time_limit = time_limit,
+                     highs_method = relax_uc ? String(opts["highs_method"]) : "choose")
 
     #DECISION VARIABLES
 

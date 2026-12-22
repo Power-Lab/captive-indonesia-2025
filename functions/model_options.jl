@@ -80,6 +80,8 @@ const V2_DEFAULTS = Dict{String,Any}(
     # demand columns (selected in that order) by zone number, which moved demand between
     # zones wherever the file order is not 1..n (Jawa-Bali: 1,2,3,4,6,7,5)
     "zones_sorted"               => true,
+    # LP algorithm HiGHS uses in relax_uc runs: "choose" (its default), "simplex", "ipm", "pdlp"
+    "highs_method"               => "choose",
 )
 
 const V1_OVERRIDES = Dict{String,Any}(

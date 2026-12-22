@@ -22,7 +22,30 @@ This section is for reviewers and anyone who wants to check that the code runs a
 
 All input data for every island and year is in `data_indonesia/`, and the scenario files that define the published run set are in the repository root, so the full study can be regenerated on a cluster with the commands in [Batch runs](#batch-runs). The outputs of those runs are not archived in this repository; only the Maluku reference outputs are.
 
-**Run the Maluku test case** (a few minutes with Gurobi; HiGHS needs no licence but is slow on this case, see below)
+**Fast test** (HiGHS, no licence, about 10 minutes: 3 for the captive case and its dispatch, 7 for Maluku, measured in the container on 4 cores of a 2.1 GHz Xeon)
+
+```bash
+julia bootstrap.jl                                 # once
+julia --project=. test_case/run_fast_test.jl
+```
+
+or, with Docker and nothing else installed:
+
+```bash
+docker run --rm $(docker build -q .)
+```
+
+The last line is `FAST_TEST_PASSED` or `FAST_TEST_FAILED`, after the time each step took. It runs three steps and compares each with reference outputs made with the same settings:
+
+| Step | What it covers | Size |
+|------|----------------|------|
+| Captive case (`test_case/captive/`) | Industrial parks: captive coal, process heat, on-site solar and batteries, grid imports over a priced connection | 2030 North Maluku, 2 sampled days; 21k variables |
+| Dispatch of the captive case | Dispatch-only mode over 8,760 hours at the capacities just built | 365 linked days |
+| Maluku, relaxed | The full-size Maluku case below, without parks | 8 weeks; 320k variables |
+
+Unit commitment is relaxed in all three, so they are linear programs. They check that the code runs and reproduces its numbers. A relaxed cost is a lower bound on the cost of the published model, not a substitute for it. `--case captive` or `--case maluku` runs one part.
+
+**Run the exact Maluku test case** (a few minutes with Gurobi; HiGHS needs no licence but is slow on this case, see below)
 
 1. Install [Julia](https://julialang.org/downloads/) 1.12, ideally through [juliaup](https://github.com/JuliaLang/juliaup) (`juliaup add 1.12`). The package manifest was resolved with 1.12 and CI tests 1.12; other 1.x versions should work after `Pkg.resolve()` (see Troubleshooting). Nothing else is needed.
 2. From the repository root, install the pinned packages once:
@@ -41,6 +64,8 @@ With a Gurobi licence the same model solves in a few minutes:
 julia --project=. test_case/run_maluku_test.jl --solver gurobi
 ```
 
+> **The exact reference is out of date.** `test_case/maluku/expected_results/` was produced before v2.0 (it charges overnight capital cost every year, 47.8 million USD of the 88.0). The current code cannot reproduce it with any solver: the same plan costs about 48.5 million USD/yr with v2.0 annualisation. It has to be regenerated with Gurobi (see `test_case/maluku/README.md`), and the table below updated, before this test can pass. The fast test has current references.
+
 **What to expect.** The reference outputs in `test_case/maluku/expected_results/` were produced with Gurobi, the solver used for the article. The model is solved to a 1 % MIP gap, so a different solver (or a different machine) legitimately lands on a different near-optimal plan; the comparison therefore checks headline metrics against tolerances rather than requiring identical CSVs. Observed values on an Apple Silicon laptop:
 
 | Metric | Reference (Gurobi 13.0, exact MILP) | Comparison tolerance |
@@ -55,7 +80,7 @@ julia --project=. test_case/run_maluku_test.jl --solver gurobi
 
 Re-running with the same solver and package versions reproduces the reference numbers exactly (verified for Gurobi on the reference machine).
 
-**HiGHS runtime.** The same MILP is much harder for HiGHS 1.15 than for Gurobi: on the reference laptop a HiGHS run had not finished the root relaxation after 75 minutes, so plan for hours rather than minutes. Set `"time_limit"` (seconds) in `test_case/maluku/config.json` to bound the run; on expiry the best incumbent is written together with the achieved gap in `run_info.json`, and the comparison reports whether it is within tolerance.
+**HiGHS runtime.** The same MILP is much harder for HiGHS 1.15 than for Gurobi: on the reference laptop a HiGHS run had not finished the root relaxation after 75 minutes, so plan for hours rather than minutes. The relaxed version in the fast test is practical because it selects HiGHS's interior-point method (`"highs_method": "ipm"`). Set `"time_limit"` (seconds) in `test_case/maluku/config.json` to bound the run; on expiry the best incumbent is written together with the achieved gap in `run_info.json`, and the comparison reports whether it is within tolerance.
 
 ---
 
@@ -64,8 +89,10 @@ Re-running with the same solver and package versions reproduces the reference nu
 | Path | Description |
 |------|-------------|
 | `run_model.jl` | Entry point. Reads a `config.json`, validates it, solves one scenario and writes the result CSVs plus `run_info.json`. |
-| `functions/` | Julia model code: `input_data.jl` (CSV inputs to sets and parameters), `solver.jl` (HiGHS/Gurobi selection), `optimizer.jl` (the MILP: `capacity_expansion`), `result_extraction_function.jl` (result CSVs), `preflight.jl` (CLI, config and input checks), `function_compiler.jl` (ties them together), `benders_decomposition.jl` (an experimental Benders variant, not used for the published results). |
+| `functions/` | Julia model code: `input_data.jl` (CSV inputs to sets and parameters), `solver.jl` (HiGHS/Gurobi selection), `optimizer.jl` (the MILP: `capacity_expansion`), `result_extraction_function.jl` (result CSVs), `preflight.jl` (CLI, config and input checks), `function_compiler.jl` (ties them together), `dispatch.jl` (dispatch-only mode), `benders_decomposition.jl` (an experimental Benders variant, not used for the published results). |
 | `data_indonesia/<year>/<island>/` | Inputs for 2030 and 2035 for sumatera, jawa_bali, kalimantan, sulawesi, north_maluku, maluku, papua, nusa_tenggara: `generators.csv`, `demand.csv`, `generators_variability.csv`, `fuels_data.csv`, plus `network.csv`/`zones.csv` for multi-zone islands and `ip_*.csv` for industrial parks. `industrial_park_datasheet_sample.xlsx` documents the industrial-park data collection template. |
+| `test_case/captive/` | The small captive test case: inputs, `config.json` and reference outputs. `test_case/run_fast_test.jl` runs it together with the relaxed Maluku case. |
+| `Dockerfile` | Container image with the pinned environment; its default command is the fast test. |
 | `test_case/maluku/` | The reviewer test case: `config.json`, the reference outputs (`expected_results/`) and `README.md`. `test_case/run_maluku_test.jl` runs it end to end. |
 | `scripts/` | `summarize_results.jl` (headline metrics and capacity/generation by technology for any results folder) and `compare_results.jl` (tolerance-based comparison of two results folders). |
 | `scenario_*.yml` | Run sets: islands, years, scenarios, clean cases, CO₂ limits and the solver. `scenario_maluku_test.yml` is the single test job; `scenario_2030_example.yml` is the 2030 study set (96 jobs), and adding `"2035"` to its `years` gives the 2035 set. |
@@ -127,7 +154,9 @@ Required keys: `island`, `year`, `scenario`, `clean`, `CO235reduction`, `BAUCO2e
 |-----|---------|---------|
 | `solver` | `"highs"` | `"highs"` (open source) or `"gurobi"`; `--solver` on the command line overrides it |
 | `mipgap` | `0.01` | relative MIP gap |
-| `relax_uc` | `false` | LP-relax the unit-commitment binaries. A lower bound on cost, not the published model; on HiGHS the LP is not faster than the MILP for Maluku |
+| `relax_uc` | `false` | LP-relax the unit-commitment binaries. A lower bound on cost, not the published model; with HiGHS set `highs_method` too |
+| `highs_method` | `"choose"` | LP algorithm HiGHS uses in `relax_uc` runs: `"choose"`, `"simplex"`, `"ipm"` (much faster on full-size cases) or `"pdlp"` |
+| `inputs_dir` | none | input folder relative to the repository root, instead of `data_indonesia/<year>/<island>` |
 | `time_limit` | `259200` | solver wall-clock limit in seconds (3 days). On expiry the best incumbent is written and `run_info.json` records the achieved gap |
 | `RE_limit` | `0.34` | minimum grid renewable energy share enforced in `clean` runs |
 | `run_tag` | `""` | suffix for the results folder, for runs that differ only in config keys |
@@ -143,6 +172,37 @@ and compare two folders with:
 ```bash
 julia --project=. scripts/compare_results.jl results/<run> test_case/maluku/expected_results
 ```
+
+### Dispatch only: 8,760 hours at the capacities of a finished run
+
+```bash
+julia --project=. run_model.jl --dispatch-from results/captive_sulawesi_2035_reference
+julia --project=. run_model.jl --dispatch-from results/<run> --config overrides.json
+```
+
+This reads the capacities (generation, storage, lines, park connections) and the config from the results folder, makes no investment, and operates them hour by hour through one year. Keys in `overrides.json` replace those of the source run, for example `{"fuel_price_multiplier": {"coal": 1.3}}`. A config with a `"dispatch_from"` key does the same. Results go to `results/<run>__dispatch/`.
+
+**The year.** The 8 representative weeks are copied to 52 weeks and day 365 repeats the first day of the last week. Demand, heat demand and renewable profiles are all copied together. By default each week is copied as often as its weight in `demand.csv` says (12, 3, 1, 15, 9, 5, 2 and 5 times, which is exactly 52), placed in the order of the calendar weeks they were sampled from, so annual totals are comparable with the source run. `"dispatch_year": "cycle"` repeats weeks 1 to 8 in turn instead. Park electricity and heat demand is identical in all 8 weeks of every input file, so a park supplied only by captive coal repeats the same week all year; differences between weeks come from renewables and grid imports.
+
+**Operation.** The constraints are those of the expansion model. The difference is that the year is chronological: commitment, output, up and down times and storage carry over from day to day and week to week. The year is solved as a rolling horizon, and parks with no grid connection are solved one by one. Annual CO₂ caps and the renewable-share floor cannot be imposed this way; they are checked afterwards and a breach raises a warning.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `dispatch_year` | `"weights"` | `"weights"` or `"cycle"`, see above |
+| `dispatch_scope` | `"auto"` | `"captive"`: parks only (imports, if allowed, at the tariff); `"system"`: parks and grid; `"auto"`: `system` if parks may import, else `captive` |
+| `dispatch_window_h`, `dispatch_lookahead_h` | 24, 24 | Hours kept from each solve, and further hours it sees. HiGHS needs a few seconds per window for a park of 10 to 14 coal units with exact commitment; longer windows are practical with Gurobi |
+| `dispatch_window_time_limit` | 600 | Seconds per solve. A warning reports windows that stop here |
+
+| Output | Content |
+|--------|---------|
+| `captive_coal_hourly.csv` | Each captive coal unit and hour: electricity, heat, load, online, start, shut |
+| `captive_coal_annual.csv` | Each unit: energy, capacity factor, hours online, hours at minimum load, starts, fuel, CO₂, cost |
+| `park_dispatch_hourly.csv` | Each park and hour: demand, supply by source, battery, imports, unserved energy |
+| `grid_dispatch_hourly.csv`, `grid_generator_annual.csv` | Grid by zone and technology, and by generator (`system` scope only) |
+| `dispatch_summary.csv` | Annual totals next to those of the source run |
+| `dispatch_calendar.csv` | Which representative week each week copies |
+
+`relax_uc` is taken from the source run. Capacities from a relaxed run can leave some demand unserved when dispatched with exact commitment (`"relax_uc": false`), because the relaxed run may keep fractions of units that cannot run below their minimum load.
 
 ### Batch runs
 
@@ -201,7 +261,7 @@ Version 2.0 corrects the v1 formulation used in the first submission (see `CHANG
 | `ip_battery_max_mwh` | 208 | Cap on new battery energy per park (hard-coded in v1) |
 | `tariff_usd_per_mwh` | scenario's | Tariff parks pay PLN |
 
-Tests: `julia --project=. test/runtests.jl` solves a one-day Sulawesi case as an LP and checks the corrections.
+Tests: `julia --project=. test/runtests.jl` solves a one-day Sulawesi case as an LP and checks the corrections and the dispatch mode, including that dispatch reproduces the expansion model's operating cost at its capacities.
 
 Scenarios with captive generation need the `ip_*.csv` inputs for the island; `maluku` has none, so its captive scenarios run with an empty industrial-park layer.
 
@@ -259,7 +319,7 @@ Costs are annualised with the `Inv_Cost_per_MWyr` values in `generators.csv`; ho
 | `Config file is missing required keys` | Copy `test_case/maluku/config.json` and edit it. |
 | `Missing required input files in data_indonesia/...` | The island/year folder needs the four core CSVs; check the spelling of `island` and `year`. |
 | `ModuleNotFoundError: click` | `pip install -r requirements.txt` in the Python you actually invoke. |
-| A HiGHS run seems stuck at the root node | The exact MILP spends most of its time there; for Maluku the root relaxation alone can take over an hour on HiGHS, larger islands far longer. Gurobi solves the same model in minutes; `time_limit` bounds a HiGHS run. |
+| A HiGHS run seems stuck at the root node | The exact MILP spends most of its time there; for Maluku the root relaxation alone can take over an hour on HiGHS, larger islands far longer. For a quick check use `test_case/run_fast_test.jl`. Gurobi solves the same model in minutes; `time_limit` bounds a HiGHS run. |
 
 ---
 

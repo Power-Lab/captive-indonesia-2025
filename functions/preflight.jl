@@ -13,14 +13,20 @@ const USAGE = """
 Usage:
   julia --project=. run_model.jl [--config <config.json>] [--solver highs|gurobi] [--preflight-only]
   julia --project=. run_model.jl <config.json>
+  julia --project=. run_model.jl --dispatch-from results/<run> [--config <overrides.json>]
 
 With no --config the driver reads ./config.json (the job-folder convention used
 by generate_jobs.py and generate_jobs_local.py). Results are written to
 results/<scenario>_<island>_<year>_<clean>[__<run_tag>]/ under the repository root.
+
+--dispatch-from runs no investment: it takes the capacities and the config of a
+finished run and dispatches them over 8760 hours (functions/dispatch.jl). Results
+are written to results/<run>__dispatch/. Keys in --config override the source run's.
 """
 
 function parse_cli_args(args::Vector{String})
-    config_path = "config.json"
+    config_path = nothing
+    dispatch_from = nothing
     solver = nothing
     preflight_only = false
     i = 1
@@ -30,6 +36,10 @@ function parse_cli_args(args::Vector{String})
             i += 1
             i <= length(args) || error("Missing value after --config\n" * USAGE)
             config_path = args[i]
+        elseif a == "--dispatch-from"
+            i += 1
+            i <= length(args) || error("Missing value after --dispatch-from\n" * USAGE)
+            dispatch_from = abspath(args[i])
         elseif a == "--solver"
             i += 1
             i <= length(args) || error("Missing value after --solver\n" * USAGE)
@@ -46,12 +56,35 @@ function parse_cli_args(args::Vector{String})
         end
         i += 1
     end
-    return (config_path = abspath(config_path), solver = solver, preflight_only = preflight_only)
+    # with --dispatch-from the config is optional: the source run's own is used
+    config_path === nothing && dispatch_from === nothing && (config_path = "config.json")
+    return (config_path = config_path === nothing ? nothing : abspath(config_path), solver = solver,
+            preflight_only = preflight_only, dispatch_from = dispatch_from)
 end
 
-function load_config(config_path::AbstractString)
-    isfile(config_path) || error("Config file not found: $(config_path)\n" * USAGE)
-    cfg = JSON.parsefile(config_path)
+# Read a config. For a dispatch run (--dispatch-from, or a "dispatch_from" key,
+# relative to the repository root) it is the source run's config from its
+# run_info.json with the keys of config_path, if any, on top.
+function load_config(config_path::Union{Nothing,AbstractString}, repo_root::AbstractString = pwd();
+                     dispatch_from::Union{Nothing,AbstractString} = nothing)
+    config_path === nothing || isfile(config_path) || error("Config file not found: $(config_path)\n" * USAGE)
+    cfg = config_path === nothing ? Dict{String,Any}() : Dict{String,Any}(JSON.parsefile(config_path))
+    source = dispatch_from !== nothing ? dispatch_from :
+             haskey(cfg, "dispatch_from") ? normpath(joinpath(repo_root, String(cfg["dispatch_from"]))) : nothing
+    if source !== nothing
+        isdir(source) || error("dispatch_from: results folder not found: $(source)")
+        info_path = joinpath(source, "run_info.json")
+        info = isfile(info_path) ? JSON.parsefile(info_path) : Dict{String,Any}()
+        haskey(info, "dispatch") && error("dispatch_from: $(source) is itself a dispatch run; give the capacity-expansion run")
+        get(info, "termination_status", "") == "FAILED" && error("dispatch_from: the run in $(source) failed; it has no capacities")
+        base = Dict{String,Any}(get(info, "config", Dict{String,Any}()))
+        for k in ("island", "year")
+            haskey(base, k) && haskey(cfg, k) && string(base[k]) != string(cfg[k]) &&
+                error("dispatch_from: $(source) is for $(k) $(base[k]), the config says $(cfg[k])")
+        end
+        cfg = merge(base, cfg)
+        cfg["dispatch_from"] = startswith(source, repo_root) ? relpath(source, repo_root) : source
+    end
     missing_keys = [k for k in REQUIRED_CONFIG_KEYS if !haskey(cfg, k)]
     isempty(missing_keys) ||
         error("Config file $(config_path) is missing required keys: $(join(missing_keys, ", "))")
@@ -130,14 +163,18 @@ function validate_input_data(inputs_path::AbstractString)
     return nothing
 end
 
-function run_preflight(config_path::AbstractString, repo_root::AbstractString; solver::AbstractString)
-    cfg = load_config(config_path)
+function run_preflight(config_path::Union{Nothing,AbstractString}, repo_root::AbstractString; solver::AbstractString,
+                       dispatch_from::Union{Nothing,AbstractString} = nothing)
+    cfg = load_config(config_path, repo_root; dispatch_from = dispatch_from)
     flags = scenario_settings(String(cfg["scenario"]))
     clean_flags = clean_settings(String(cfg["clean"]))
-    inputs_path = joinpath(repo_root, "data_indonesia", String(cfg["year"]), String(cfg["island"]))
+    # inputs_dir (relative to the repository root) replaces data_indonesia/<year>/<island>
+    inputs_path = haskey(cfg, "inputs_dir") ? normpath(joinpath(repo_root, String(cfg["inputs_dir"]))) :
+                  joinpath(repo_root, "data_indonesia", String(cfg["year"]), String(cfg["island"]))
     run_tag = strip(String(get(cfg, "run_tag", "")))
     job_name = "$(cfg["scenario"])_$(cfg["island"])_$(cfg["year"])_$(cfg["clean"])" *
-               (isempty(run_tag) ? "" : "__$(run_tag)")
+               (isempty(run_tag) ? "" : "__$(run_tag)") *
+               (haskey(cfg, "dispatch_from") ? "__dispatch" : "")
     results_dir = joinpath(repo_root, "results", job_name)
 
     validate_solver(solver)

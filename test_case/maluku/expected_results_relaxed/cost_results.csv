@@ -1,0 +1,2 @@
+Total_Costs,Fixed_Costs_Generation,Fixed_Costs_Transmission,Fixed_Costs_Storage,Fixed_Costs_IP,Fixed_Costs_IP_Storage,Variable_Costs_Grid,Variable_Costs_IP,NSE_Costs,IPNSECosts,IPNSEHeatCosts,Grid_Import_Costs,Grid_Import_In_Total,Connection_Costs_IP,Pipeline_Capex_IP,StartCostsGrid,StartCostsIP
+32.157447195486974,14.575146996731013,0.0,4.335567232017156e-9,0.0,0.0,17.480122569071586,0.0,0.026093475323067498,0.0,0.0,0.0,false,0.0,0.0,0.07608415002907533,0.0

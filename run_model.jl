@@ -7,6 +7,7 @@
 #   julia --project=. run_model.jl                 # reads ./config.json (job folders)
 #   julia --project=. run_model.jl --config cfg.json --solver gurobi
 #   julia --project=. run_model.jl --config cfg.json --preflight-only
+#   julia --project=. run_model.jl --dispatch-from results/<run>   # 8760 h dispatch of that run's capacities
 #
 # Required config keys: island, year, scenario, clean, CO235reduction,
 # BAUCO2emissions, CO2_limit. Optional keys (defaults in brackets):
@@ -33,12 +34,12 @@ include(joinpath(REPO_ROOT, "functions", "function_compiler.jl"))
 # 1) Command line and solver choice. Gurobi is imported only when requested so
 #    that an open-source set-up never needs it.
 cli    = parse_cli_args(ARGS)
-cfg0   = load_config(cli.config_path)   # friendly errors for a missing file or missing keys
+cfg0   = load_config(cli.config_path, REPO_ROOT; dispatch_from = cli.dispatch_from)   # friendly errors for a missing file or missing keys
 solver = lowercase(strip(String(something(cli.solver, get(cfg0, "solver", nothing), "highs"))))
 solver == "gurobi" && @eval using Gurobi
 
 # 2) Validate the config, the input folder and the solver before building anything
-pre = run_preflight(cli.config_path, REPO_ROOT; solver = solver)
+pre = run_preflight(cli.config_path, REPO_ROOT; solver = solver, dispatch_from = cli.dispatch_from)
 cfg = pre.cfg
 
 island          = String(cfg["island"])
@@ -53,6 +54,8 @@ CO2_limit       = Float64(cfg["CO2_limit"])
 #    v2.0 corrections and their switches: functions/model_options.jl
 opts       = resolve_options(cfg)
 mipgap     = Float64(get(cfg, "mipgap", 0.01))
+dispatch   = haskey(cfg, "dispatch_from")          # dispatch-only mode (functions/dispatch.jl)
+dopts      = resolve_dispatch_options(cfg)
 relax_uc   = Bool(get(cfg, "relax_uc", false))
 time_limit = Float64(get(cfg, "time_limit", 3 * 24 * 60 * 60))
 RE_limit   = Float64(get(cfg, "RE_limit", 0.34))
@@ -70,6 +73,7 @@ RE_constraint  = pre.clean_flags.RE_constraint
 println("Job $(pre.job_name): solver=$(solver), mipgap=$(mipgap), relax_uc=$(relax_uc), " *
         "Grid=$(Grid), Captive=$(Captive), NoCoal=$(NoCoal), CO2_constraint=$(CO2_constraint), RE_constraint=$(RE_constraint), " *
         "model_version=$(opts["model_version"]), gridaccess=$(pre.flags.GridAccess)")
+dispatch && println("Dispatch only: capacities from $(cfg["dispatch_from"])")
 println("Inputs:  $(pre.inputs_path)")
 println("Results: $(pre.results_dir)")
 
@@ -96,6 +100,7 @@ function git_dirty(root)
 end
 # record the config location relative to the repository (basename if outside it) so
 # that run_info.json never contains machine-specific absolute paths
+config_label(::Nothing, root) = nothing
 config_label(path, root) = startswith(path, root) ? relpath(path, root) : basename(path)
 
 # 5) Solve and write results. If the solve fails (infeasible, no incumbent within
@@ -114,6 +119,10 @@ function write_failure_record(err)
     end
 end
 solution = try
+    dispatch ? run_dispatch(pre.inputs_path, normpath(joinpath(REPO_ROOT, cfg["dispatch_from"])), pre.results_dir;
+        opts = opts, dopts = dopts, flags = pre.flags, clean_flags = pre.clean_flags, solver = solver, mipgap = mipgap,
+        time_limit = time_limit, relax_uc = relax_uc, CO2_limit = CO2_limit, RE_limit = RE_limit,
+        CO235reduction = CO235reduction, BAUCO2emissions = BAUCO2emissions) :
     function_compiler(
     pre.inputs_path,
     pre.results_dir,
@@ -173,6 +182,8 @@ run_info = Dict(
     "wall_time_s"          => round(wall_s; digits = 1),
     "finished_at"          => string(Libc.strftime("%Y-%m-%dT%H:%M:%S", time())),
 )
+# objective_usd_per_yr is the annual operating cost in a dispatch run
+dispatch && (run_info["dispatch"] = solution.dispatch)
 open(joinpath(pre.results_dir, "run_info.json"), "w") do io
     JSON.print(io, run_info, 2)
 end
@@ -184,4 +195,11 @@ println("  objective       $(round(solution.cost / 1e6; digits = 3)) million USD
 isfinite(solution.relative_gap) && println("  MIP gap         $(round(100 * solution.relative_gap; digits = 3)) %")
 println("  solver time     $(round(solution.solve_time_s; digits = 1)) s  (wall $(round(wall_s; digits = 1)) s incl. build and I/O)")
 println("  results         $(pre.results_dir)")
+if dispatch
+    println()
+    show(stdout, transform(solution.summary, [:Dispatch_8760h, :Expansion_Run] .=> ByRow(x -> ismissing(x) ? x : round(x; digits = 3)); renamecols = false);
+         allrows = true, allcols = true, summary = false, eltypes = false, truncate = 0)
+    println()
+    exit(0)
+end
 println("Summarise with:   julia --project=. scripts/summarize_results.jl $(relpath(pre.results_dir, pwd()))")

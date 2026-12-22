@@ -1,0 +1,14 @@
+{
+  "island": "north_maluku",
+  "year": "2030",
+  "scenario": "gridcaptive",
+  "clean": "reference",
+  "CO235reduction": false,
+  "BAUCO2emissions": 0.0,
+  "CO2_limit": 0.0,
+  "inputs_dir": "test_case/captive/inputs",
+  "solver": "highs",
+  "mipgap": 0.01,
+  "relax_uc": true,
+  "run_tag": "captive_test"
+}

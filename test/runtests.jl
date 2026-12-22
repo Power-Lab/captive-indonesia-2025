@@ -50,9 +50,10 @@ const SCEN = Dict(  # (Grid, Captive, NoCoal, gridaccess)
 function run_case(path, scenario; cfg = Dict{String,Any}())
     g, c, nc, ga = SCEN[scenario]
     out = mktempdir()
-    function_compiler(path, out, 0.0, false, 0.0, false, 0.0, g, c, 59.0, nc, false, 0.0;
-                      solver = "highs", relax_uc = true, time_limit = 1800.0,
-                      opts = resolve_options(cfg), gridaccess = ga)
+    s = function_compiler(path, out, 0.0, false, 0.0, false, 0.0, g, c, 59.0, nc, false, 0.0;
+                          solver = "highs", relax_uc = true, time_limit = 1800.0,
+                          opts = resolve_options(cfg), gridaccess = ga)
+    return merge(s, (results_dir = out,))
 end
 
 case = small_case("sulawesi")
@@ -126,6 +127,72 @@ end
     @test s.GridImportInObjective == true
     @test isapprox(s.cost, value(s.model[:eCostObjective]); rtol = 1e-6)
     @test value(s.IPConnCosts) == 0
+end
+
+@testset "dispatch year" begin
+    W = [2022, 505, 168, 2527, 1516, 842, 337, 843]         # Sub_Weights of every input folder
+    cal = year_calendar(W, 168; source_week = [24, 3, 4, 45, 8, 46, 39, 5])
+    @test length(cal.row) == 8760
+    @test [length(unique(cal.slot[(cal.period .== p) .& (cal.slot .<= 52)])) for p in 1:8] == [12, 3, 1, 15, 9, 5, 2, 5]
+    @test all(1 .<= cal.row .<= 1344)
+    @test cal.row[1:168] == 169:336                          # starts with the week sampled from week 3
+    @test cal.row[8737:8760] == (5 * 168 + 1):(5 * 168 + 24) # day 365
+    cyc = year_calendar(W, 168; order = "cycle")
+    @test cyc.row[1:1344] == 1:1344 && cyc.row[1345] == 1
+    @test cyc.row[8737] == 4 * 168 + 1
+end
+
+dispatch_kw(scen) = (g = SCEN[scen]; (Grid = g[1], Captive = g[2], NoCoal = g[3], gridaccess = g[4], ImportPrice = 59.0,
+                                      scope = "system", relax_uc = true, mipgap = 0.0, log = false))
+
+@testset "dispatch reproduces the expansion model at its capacities: $(scen)" for scen in ("captive", "gridcaptive")
+    # same hours, wrapped as in the expansion model, so the operating cost must be the same
+    s = res[scen]; i = s.inputs
+    cap = read_capacities(s.results_dir, i)
+    r = dispatch_year(i, cap, collect(i.T); dispatch_kw(scen)..., window_h = HOURS, lookahead_h = 0, wrap = true)
+    t = dispatch_totals(i, cap, r)
+    w = 8760 / HOURS
+    operating = value(s.VariableCostsGrid) + value(s.VariableCostsIP) + value(s.StartCostsGrid) + value(s.StartCostsIP) +
+                value(s.NSECosts) + value(s.IPNSECosts) + value(s.IPNSEHeatCosts)
+    @test isapprox(w * (t.var_ip + t.start_ip + t.nse_cost_ip + t.var_grid + t.start_grid + t.nse_cost_grid), operating; rtol = 1e-4)
+    @test isapprox(w * (t.coal_heat_gwh + t.ip_nse_heat_gwh), 8.76 * sum(Matrix(i.ip_demandheat)) / HOURS; rtol = 1e-4)
+end
+
+@testset "rolling dispatch, integer commitment" begin
+    # ten days in two-day windows, parks only: balances and carry-over between windows
+    s = res["captive"]; i = s.inputs; ip = i.ip_generators
+    cap = read_capacities(s.results_dir, i)
+    rows = repeat(1:HOURS, 10); H = length(rows)
+    kw = merge(dispatch_kw("captive"), (scope = "captive", relax_uc = false, mipgap = 0.01))
+    R = dispatch_year(i, cap, rows; kw..., window_h = 48, lookahead_h = 24).R
+    for (j, p) in enumerate(i.IP)
+        here(U) = [u for u in U if ip.Industrial_Park[u] == p]
+        el = vec(sum(R.ip_gen[:, here(i.IP_G)]; dims = 2)) .+ R.ip_nse[:, j] .- vec(sum(R.ip_charge[:, here(i.IP_STOR)]; dims = 2))
+        ht = vec(sum(R.ip_heat[:, here(i.IP_UC)]; dims = 2)) .+ R.ip_nse_heat[:, j]
+        @test isapprox(el, Float64.(i.ip_demand[rows, j]); atol = 1e-2)
+        @test isapprox(ht, Float64.(i.ip_demandheat[rows, j]); atol = 1e-2)
+    end
+    for u in i.IP_UC
+        c = cap.IP_CAP[u]; on = R.ip_commit[:, u]; ld = R.ip_load[:, u]
+        @test all(x -> x in (0.0, 1.0), on)
+        @test all(ld .<= c .* on .+ 1e-2) && all(ld .>= ip.Min_Power_MW[u] * c .* on .- 1e-2)
+        # across window edges too: commitment follows starts and stops, ramps hold, minimum up time holds
+        @test all(on[h] == on[h-1] + R.ip_start[h, u] - R.ip_shut[h, u] for h in 2:H)
+        @test all(abs(ld[h] - ld[h-1]) <= ip.Ramp_Up_Percentage[u] * c + 1e-2 for h in 2:H if on[h] == on[h-1] == 1)
+        @test all(all(on[h:min(H, h + ip.Up_Time[u])] .== 1) for h in 1:H if R.ip_start[h, u] == 1)
+    end
+    for u in i.IP_STOR, h in 2:H
+        @test isapprox(R.ip_soc[h, u], R.ip_soc[h-1, u] + ip.Eff_Up[u] * R.ip_charge[h, u] - R.ip_gen[h, u] / ip.Eff_Down[u]; atol = 1e-2)
+    end
+end
+
+@testset "gridaccess dispatch runs" begin
+    s = res["gridaccess"]; i = s.inputs
+    cap = read_capacities(s.results_dir, i)
+    r = dispatch_year(i, cap, repeat(1:HOURS, 2); dispatch_kw("gridaccess")..., window_h = 24, lookahead_h = 24)
+    for (j, p) in enumerate(i.IP)
+        @test maximum(r.R.ip_import[:, j]) <= (cap.IP_CONN[p]) + 1e-3
+    end
 end
 
 println("connection basis: ", res["gridcaptive"].inputs.conn_basis)
