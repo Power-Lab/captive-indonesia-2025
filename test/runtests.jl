@@ -186,6 +186,46 @@ end
     end
 end
 
+@testset "minimum down time (A8) and start-up CO2 (A9)" begin
+    # expansion model: a unit cannot be on within its down time of a stop
+    s = res["captive"]; i = s.inputs; m = s.model; ip = i.ip_generators
+    for g in i.IP_UC, t in i.T
+        stops = sum(value(m[:vIP_SHUT][tt, g]) for tt in intersect(i.T, (t - ip.Down_Time[g]):t))
+        @test value(m[:vIP_COMMIT][t, g]) + stops <= value(s.IP_CAP[g]) / ip.Existing_Cap_MW[g] + 1e-5
+    end
+    g = first(i.IP_UC); t = first(i.T)
+    off = Dict{String,Any}("start_co2_per_mw" => false)
+    per_mw = i.sample_weight[1] * ip.CO2_Per_Start[g]
+    @test per_mw > 0
+    @test coefficient(s.CO2EmissionsIP, m[:vIP_START][t, g]) ≈ per_mw * ip.Existing_Cap_MW[g]
+    @test start_co2(resolve_options(off), 2.0, 300.0) == 2.0
+    v1 = resolve_options(Dict("model_version" => "v1"))
+    @test !v1["enforce_min_down_time"] && !v1["start_co2_per_mw"]
+
+    # dispatch: demand of one park vanishes for four hours, so its unit must stop.
+    # Without the correction it restarts at once; with it, it stays off, also when
+    # the stop and the restart fall in different windows
+    c = ip.Existing_Cap_MW[g]; j = findfirst(==(ip.Industrial_Park[g]), i.IP)
+    H = 72
+    el = DataFrame(zeros(H, length(i.IP)), names(i.ip_demand)); ht = copy(el)
+    el[!, j] = [30 < h <= 34 ? 0.0 : 0.3 * c for h in 1:H]
+    only_g = (CAP = Dict(x => 0.0 for x in i.G), E_CAP = Dict(x => 0.0 for x in i.STOR), T_CAP = Dict(l => 0.0 for l in i.L),
+              IP_CAP = Dict(x => x == g ? c : 0.0 for x in i.IP_G), IP_E_CAP = Dict(x => 0.0 for x in i.IP_STOR), IP_CONN = nothing)
+    function hours_off(strict, window)
+        o = copy(i.opts); o["enforce_min_down_time"] = strict
+        inp = merge(i, (opts = o, ip_demand = el, ip_demandheat = ht, ip_variability = repeat(i.ip_variability, 3),
+                         demand = repeat(i.demand, 3), variability = repeat(i.variability, 3)))
+        R = dispatch_year(inp, only_g, collect(1:H); dispatch_kw("captive")..., scope = "captive", relax_uc = false,
+                          mipgap = 0.001, window_h = window, lookahead_h = window == H ? 0 : 24).R
+        stop = findfirst(==(1.0), R.ip_shut[:, g])
+        again = findnext(==(1.0), R.ip_start[:, g], stop)
+        return again === nothing ? H : again - stop
+    end
+    @test hours_off(false, H) < ip.Down_Time[g]
+    @test hours_off(true, H) >= ip.Down_Time[g]
+    @test hours_off(true, 24) >= ip.Down_Time[g]
+end
+
 @testset "gridaccess dispatch runs" begin
     s = res["gridaccess"]; i = s.inputs
     cap = read_capacities(s.results_dir, i)

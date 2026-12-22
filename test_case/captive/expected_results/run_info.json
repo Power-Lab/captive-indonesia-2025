@@ -18,8 +18,8 @@
     "source": "RUPTL 2025-2034 average via citra-site",
     "usd_per_mw_km_yr": 209.65040375146336
   },
-  "finished_at": "2026-12-22T02:06:39",
-  "git_commit": "813c8a8",
+  "finished_at": "2026-12-22T03:18:36",
+  "git_commit": "3cb7f52",
   "git_uncommitted_changes": true,
   "job_name": "gridcaptive_north_maluku_2030_reference__captive_test",
   "julia_version": "1.12.5",
@@ -45,6 +45,7 @@
     "conn_sea_crossing": "exclude",
     "conn_substation_usd_per_mw_yr": 0.0,
     "connection_cost": true,
+    "enforce_min_down_time": true,
     "existing_lines_kept": true,
     "fuel_overrides": {},
     "fuel_price_multiplier": {},
@@ -67,6 +68,7 @@
     ],
     "re_wacc_premium": 0.0,
     "reserve_margin": 0.0,
+    "start_co2_per_mw": true,
     "storage_credit_hours": 4.0,
     "storage_min_duration_h": 1.0,
     "tariff_usd_per_mwh": null,
@@ -74,15 +76,15 @@
     "zones_sorted": true
   },
   "model_version": "v2",
-  "objective_usd_per_yr": 7.326274807415124e8,
+  "objective_usd_per_yr": 7.326939456368507e8,
   "platform": "Linux x86_64, 4 threads",
-  "relative_gap": 2.6034358291911465e-15,
+  "relative_gap": 2.277799705660621e-15,
   "relax_uc": true,
-  "solve_time_s": 20.042311668395996,
+  "solve_time_s": 45.44103145599365,
   "solver": "HiGHS",
   "solver_package_version": "1.25.2",
   "solver_version": "v1.15.1",
   "termination_status": "OPTIMAL",
   "time_limit_s": 259200.0,
-  "wall_time_s": 80.3
+  "wall_time_s": 168.0
 }

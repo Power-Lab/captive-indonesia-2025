@@ -1,20 +1,20 @@
 Metric,Unit,Dispatch_8760h,Expansion_Run
-Captive coal capacity,MW,1854.76188667588,1854.76188667588
-Captive coal electricity,GWh/yr,4931.572532729988,4932.081917372777
-Captive coal heat,GWh-th/yr,20848.800002770247,20848.800000000003
-Captive renewable electricity,GWh/yr,841.4812939799995,841.2627910123326
-Park imports from the grid,GWh/yr,1279.3219911399613,1279.3110246145707
-Captive coal starts,unit starts/yr,82.90493999999997,
+Captive coal capacity,MW,1849.1961667807357,1849.1961667807357
+Captive coal electricity,GWh/yr,4876.488675109999,4877.0259793311025
+Captive coal heat,GWh-th/yr,20848.800030530067,20848.8
+Captive renewable electricity,GWh/yr,882.7206199900074,882.4911127444011
+Park imports from the grid,GWh/yr,1285.390382489904,1285.3723982832494
+Captive coal starts,unit starts/yr,0.52401,
 Unserved park electricity,GWh/yr,0.0,
 Unserved park heat,GWh-th/yr,0.0,
-"CO2, industrial parks",tCO2/yr,1.343232212987554e7,1.3432772233960276e7
-"Variable cost, industrial parks",MUSD/yr,495.09604701211737,495.11368116239925
-"Start-up cost, industrial parks",MUSD/yr,1.1152833980279055,1.1045616878589863
+"CO2, industrial parks",tCO2/yr,1.3380457627128016e7,1.3380828198633004e7
+"Variable cost, industrial parks",MUSD/yr,493.18912030893233,493.2077205645913
+"Start-up cost, industrial parks",MUSD/yr,0.009671197259740708,0.0
 "Unserved-energy cost, industrial parks",MUSD/yr,0.0,0.0
-Tariff payments by parks (a transfer),MUSD/yr,75.47999747725771,75.4793504522597
-"CO2, grid",tCO2/yr,574938.2647708594,574903.9750059461
-Grid renewable share,fraction,0.6927165856763032,0.6926733696668044
+Tariff payments by parks (a transfer),MUSD/yr,75.83803256690432,75.83697149871178
+"CO2, grid",tCO2/yr,576624.3042035314,576679.8285484483
+Grid renewable share,fraction,0.6952450987628189,0.6951837070595732
 Unserved grid electricity,GWh/yr,0.0,
-"Variable cost, grid",MUSD/yr,20.91278350894849,20.914846824275415
-"Start-up cost, grid",MUSD/yr,0.09312632017923829,0.09380188336670649
+"Variable cost, grid",MUSD/yr,21.002398222131024,21.004122910452633
+"Start-up cost, grid",MUSD/yr,0.10261137221924599,0.10349308611113568
 "Unserved-energy cost, grid",MUSD/yr,0.0,0.0

@@ -279,6 +279,9 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
         #    vFLOW[t,l] == (inputs.lines[l,:B] / inputs.lines[l,:distance_km]) * sum(inputs.lines[l,Symbol(string("z",i))] * vTHETA[t,i] for i in inputs.Z)
         # );
 
+    # A8: 1 keeps a stopped unit off for its minimum down time; 0 = v1
+    down_time_on = opts["enforce_min_down_time"] ? 1.0 : 0.0
+
     # ramp, min up, min down, and storage constraints
     @constraints(CE, begin
 
@@ -338,7 +341,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
                                 (t-inputs.generators.Up_Time[g]:t)))
             #minimum down constraints
             cDownTime[t in inputs.T, g in inputs.UC],
-                vCAP[g] / inputs.generators.Existing_Cap_MW[g] >= sum(vSHUT[tt, g]
+                vCAP[g] / inputs.generators.Existing_Cap_MW[g] - down_time_on * vCOMMIT[t,g] >= sum(vSHUT[tt, g]
                                                             for tt in intersect(inputs.T,
                                                             (t-inputs.generators.Down_Time[g]:t)))
 
@@ -578,7 +581,7 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
                                 (t-inputs.ip_generators.Up_Time[g]:t)))
             #minimum down constraints
             cIPDownTime[t in inputs.T, g in inputs.IP_UC],
-                vIP_CAP[g] / inputs.ip_generators.Existing_Cap_MW[g] >= sum(vIP_SHUT[tt,g]
+                vIP_CAP[g] / inputs.ip_generators.Existing_Cap_MW[g] - down_time_on * vIP_COMMIT[t,g] >= sum(vIP_SHUT[tt,g]
                                                             for tt in intersect(inputs.T,
                                                             (t-inputs.ip_generators.Down_Time[g]:t)))
             #storage state of charge, normal
@@ -623,13 +626,13 @@ function capacity_expansion(inputs, mipgap, CO2_constraint, CO2_limit, RE_constr
     #CO2 emissions
     @expression(CE, eCO2EmissionsGrid,
     (sum(inputs.sample_weight[t]*inputs.generators.CO2_Rate[g]*vGEN[t,g] for t in inputs.T, g in inputs.G) +
-    sum(inputs.sample_weight[t]*inputs.generators.CO2_Per_Start[g]*vSTART[t,g] for t in inputs.T, g in inputs.UC))
+    sum(inputs.sample_weight[t]*start_co2(opts, inputs.generators.CO2_Per_Start[g], inputs.generators.Existing_Cap_MW[g])*vSTART[t,g] for t in inputs.T, g in inputs.UC))
     );
 
     @expression(CE, eCO2EmissionsIP,
     (sum(inputs.sample_weight[t]*(inputs.ip_generators.CO2_Rate[g]*vIP_GEN[t,g] +
          inputs.ip_generators.CO2_Rate_Heat[g]*vIP_GEN_HEAT[t,g]) for t in inputs.T, g in inputs.IP_UC) +
-    sum(inputs.sample_weight[t]*inputs.ip_generators.CO2_Per_Start[g]*vIP_START[t,g] for t in inputs.T, g in inputs.IP_UC))
+    sum(inputs.sample_weight[t]*start_co2(opts, inputs.ip_generators.CO2_Per_Start[g], inputs.ip_generators.Existing_Cap_MW[g])*vIP_START[t,g] for t in inputs.T, g in inputs.IP_UC))
     );
     
     

@@ -22,7 +22,7 @@ This section is for reviewers and anyone who wants to check that the code runs a
 
 All input data for every island and year is in `data_indonesia/`, and the scenario files that define the published run set are in the repository root, so the full study can be regenerated on a cluster with the commands in [Batch runs](#batch-runs). The outputs of those runs are not archived in this repository; only the Maluku reference outputs are.
 
-**Fast test** (HiGHS, no licence, about 10 minutes: 3 for the captive case and its dispatch, 7 for Maluku, measured in the container on 4 cores of a 2.1 GHz Xeon)
+**Fast test** (HiGHS, no licence, 10 to 20 minutes, two thirds of it for Maluku, measured on 4-core cloud machines)
 
 ```bash
 julia bootstrap.jl                                 # once
@@ -89,7 +89,7 @@ Re-running with the same solver and package versions reproduces the reference nu
 | Path | Description |
 |------|-------------|
 | `run_model.jl` | Entry point. Reads a `config.json`, validates it, solves one scenario and writes the result CSVs plus `run_info.json`. |
-| `functions/` | Julia model code: `input_data.jl` (CSV inputs to sets and parameters), `solver.jl` (HiGHS/Gurobi selection), `optimizer.jl` (the MILP: `capacity_expansion`), `result_extraction_function.jl` (result CSVs), `preflight.jl` (CLI, config and input checks), `function_compiler.jl` (ties them together), `dispatch.jl` (dispatch-only mode), `benders_decomposition.jl` (an experimental Benders variant, not used for the published results). |
+| `functions/` | Julia model code: `input_data.jl` (CSV inputs to sets and parameters), `solver.jl` (HiGHS/Gurobi selection), `optimizer.jl` (the MILP: `capacity_expansion`), `result_extraction_function.jl` (result CSVs), `preflight.jl` (CLI, config and input checks), `function_compiler.jl` (ties them together), `dispatch.jl` (dispatch-only mode). |
 | `data_indonesia/<year>/<island>/` | Inputs for 2030 and 2035 for sumatera, jawa_bali, kalimantan, sulawesi, north_maluku, maluku, papua, nusa_tenggara: `generators.csv`, `demand.csv`, `generators_variability.csv`, `fuels_data.csv`, plus `network.csv`/`zones.csv` for multi-zone islands and `ip_*.csv` for industrial parks. `industrial_park_datasheet_sample.xlsx` documents the industrial-park data collection template. |
 | `test_case/captive/` | The small captive test case: inputs, `config.json` and reference outputs. `test_case/run_fast_test.jl` runs it together with the relaxed Maluku case. |
 | `Dockerfile` | Container image with the pinned environment; its default command is the fast test. |
@@ -184,7 +184,7 @@ This reads the capacities (generation, storage, lines, park connections) and the
 
 **The year.** The 8 representative weeks are copied to 52 weeks and day 365 repeats the first day of the last week. Demand, heat demand and renewable profiles are all copied together. By default each week is copied as often as its weight in `demand.csv` says (12, 3, 1, 15, 9, 5, 2 and 5 times, which is exactly 52), placed in the order of the calendar weeks they were sampled from, so annual totals are comparable with the source run. `"dispatch_year": "cycle"` repeats weeks 1 to 8 in turn instead. Park electricity and heat demand is identical in all 8 weeks of every input file, so a park supplied only by captive coal repeats the same week all year; differences between weeks come from renewables and grid imports.
 
-**Operation.** The constraints are those of the expansion model. The difference is that the year is chronological: commitment, output, up and down times and storage carry over from day to day and week to week. The year is solved as a rolling horizon, and parks with no grid connection are solved one by one. Annual CO₂ caps and the renewable-share floor cannot be imposed this way; they are checked afterwards and a breach raises a warning.
+**Operation.** The constraints are those of the expansion model. The difference is that the year is chronological: commitment, output, up and down times and storage carry over from day to day and week to week. The year is solved as a rolling horizon, and parks with no grid connection are solved one by one. Annual CO₂ caps and the renewable-share floor cannot be imposed this way; they are checked afterwards and a breach raises a warning. The v2.0 corrections apply here too: a source run made before one of them existed is dispatched with it on, unless `overrides.json` switches it off.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
@@ -258,6 +258,8 @@ Version 2.0 corrects the v1 formulation used in the first submission (see `CHANG
 | `fuel_overrides` | none | e.g. `{"coal": {"Cost_per_MMBtu": 2.6922}}`; implausible fuel inputs raise a warning |
 | `pipeline_avoidable` | false | Pre-permit, announced and planning captive coal is charged its annualized capital, so not building it saves that cost |
 | `storage_min_duration_h` | 1 | Storage power capacity at most energy / duration, and charge + discharge within power capacity (v1: neither, which let batteries dump energy) |
+| `enforce_min_down_time` | true | A unit that stops stays off for its minimum down time. v1 only limited how often a unit stops, so it could restart in the next hour |
+| `start_co2_per_mw` | true | Start-up CO₂ scales with unit size. v1 counted the per-MW value once per start whatever the size |
 | `ip_battery_max_mwh` | 208 | Cap on new battery energy per park (hard-coded in v1) |
 | `tariff_usd_per_mwh` | scenario's | Tariff parks pay PLN |
 

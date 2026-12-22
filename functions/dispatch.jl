@@ -159,7 +159,7 @@ end
 _prev(k, nK, wrap) = k > 1 ? k - 1 : (wrap ? nK : 0)
 
 "Unit commitment constraints of optimizer.jl for the units `U` of table `tab`; `load[k, u]` is what the unit's limits apply to."
-function _add_unit_commitment!(m, nK, U, load, tab, cap, h0, wrap, past)
+function _add_unit_commitment!(m, nK, U, load, tab, cap, h0, wrap, past, strict_down)
     commit = @variable(m, [1:nK, U], Bin)
     start  = @variable(m, [1:nK, U], Bin)
     shut   = @variable(m, [1:nK, U], Bin)
@@ -181,7 +181,7 @@ function _add_unit_commitment!(m, nK, U, load, tab, cap, h0, wrap, past)
                 fix(shut[k, u], 0.0; force = true)
             end
             # up and down times, as in optimizer.jl (a fractional time gives no hours there either)
-            for (lag, x, xpast, rhs) in ((tab.Up_Time[u], start, past.start, commit[k, u]), (tab.Down_Time[u], shut, past.shut, 1.0))
+            for (lag, x, xpast, rhs) in ((tab.Up_Time[u], start, past.start, commit[k, u]), (tab.Down_Time[u], shut, past.shut, strict_down ? 1 - commit[k, u] : 1.0))
                 isinteger(lag) || continue
                 lo = k - Int(lag)
                 inside = sum(x[kk, u] for kk in max(1, lo):k)
@@ -236,6 +236,7 @@ function solve_window!(m, D, block, h0, rows, wrap)
     pos = Dict(p => j for (j, p) in enumerate(inputs.IP))
     built(x) = cap.IP_CAP[x] > 0
     in_block(x) = !ismissing(ip.Industrial_Park[x]) && ip.Industrial_Park[x] in parks
+    strict_down = inputs.opts["enforce_min_down_time"]
     no_dump = Float64(inputs.opts["storage_min_duration_h"]) > 0
 
     # --- parks (which units may serve electricity follows the scenario, as in optimizer.jl)
@@ -248,7 +249,7 @@ function solve_window!(m, D, block, h0, rows, wrap)
     @variable(m, pheat[1:nK, pUC] >= 0)
     @expression(m, pload[k in 1:nK, u in pUC], pgen[k, u] + inputs.ip_heat_factor[u] * pheat[k, u])
     pcommit, pstart, pshut = _add_unit_commitment!(m, nK, pUC, pload, ip, cap.IP_CAP, h0, wrap,
-        (load = R.ip_load, commit = R.ip_commit, start = R.ip_start, shut = R.ip_shut))
+        (load = R.ip_load, commit = R.ip_commit, start = R.ip_start, shut = R.ip_shut), strict_down)
     _add_economic!(m, nK, pED, pgen, ip, cap.IP_CAP, view(inputs.ip_variability, rows, :), h0, wrap, R.ip_gen)
     pcharge, psoc = _add_storage!(m, nK, pST, pgen, ip, cap.IP_CAP, cap.IP_E_CAP, h0, wrap, R.ip_soc, no_dump)
     @variable(m, pimport[1:nK, parks] >= 0)
@@ -289,7 +290,7 @@ function solve_window!(m, D, block, h0, rows, wrap)
     @variable(m, 0 <= flow[k in 1:nK, l in gL] <= cap.T_CAP[l])
     @variable(m, 0 <= nse[k in 1:nK, s in inputs.S, z in gZ] <= inputs.nse.NSE_Max[s] * inputs.demand[rows[k], z])
     commit, start, shut = _add_unit_commitment!(m, nK, gUC, gen, g, cap.CAP, h0, wrap,
-        (load = R.gen, commit = R.commit, start = R.start, shut = R.shut))
+        (load = R.gen, commit = R.commit, start = R.start, shut = R.shut), strict_down)
     _add_economic!(m, nK, gED, gen, g, cap.CAP, view(inputs.variability, rows, :), h0, wrap, R.gen)
     charge, soc = _add_storage!(m, nK, gST, gen, g, cap.CAP, cap.E_CAP, h0, wrap, R.soc, no_dump)
     for z in gZ
@@ -464,9 +465,10 @@ function dispatch_totals(inputs, cap, run)
     tot(f, U) = sum((f(u) for u in U); init = 0.0)
     coal = [u for u in inputs.IP_UC if coalesce(ip.technology[u], "") == "coal_captive"]
     grid = run.scope == "system"
-    # start-up CO2 is counted per start as in optimizer.jl
-    co2_ip   = tot(u -> ip.CO2_Rate[u] * s(R.ip_gen, u) + ip.CO2_Rate_Heat[u] * s(R.ip_heat, u) + ip.CO2_Per_Start[u] * s(R.ip_start, u), inputs.IP_UC)
-    co2_grid = tot(u -> g.CO2_Rate[u] * s(R.gen, u), inputs.G) + tot(u -> g.CO2_Per_Start[u] * s(R.start, u), inputs.UC)
+    ip_start_co2(u) = start_co2(inputs.opts, ip.CO2_Per_Start[u], cap.IP_CAP[u])
+    grid_start_co2(u) = start_co2(inputs.opts, g.CO2_Per_Start[u], cap.CAP[u])
+    co2_ip   = tot(u -> ip.CO2_Rate[u] * s(R.ip_gen, u) + ip.CO2_Rate_Heat[u] * s(R.ip_heat, u) + ip_start_co2(u) * s(R.ip_start, u), inputs.IP_UC)
+    co2_grid = tot(u -> g.CO2_Rate[u] * s(R.gen, u), inputs.G) + tot(u -> grid_start_co2(u) * s(R.start, u), inputs.UC)
     var_ip   = tot(u -> ip.Var_Cost[u] * s(R.ip_gen, u), vcat(inputs.IP_UC, inputs.IP_ED)) + tot(u -> ip.Var_Cost_Heat[u] * s(R.ip_heat, u), inputs.IP_UC)
     start_ip = tot(u -> ip.Start_Cost[u] * cap.IP_CAP[u] * s(R.ip_start, u), inputs.IP_UC)
     var_grid   = tot(u -> g.Var_Cost[u] * s(R.gen, u), inputs.G)
@@ -512,7 +514,7 @@ function write_dispatch_results(dir, source_dir, inputs, cap, cal, run)
         c = cap.IP_CAP[u]; pmin = ip.Min_Power_MW[u] * c
         push!(unit, (ip.Industrial_Park[u], u, String(ip.Resource[u]), c, el / 1e3, ht / 1e3, el / (c * H), ld / (c * H), on,
             on > 0 ? ld / (c * on) : missing, count(h -> R.ip_commit[h, u] > 0.5 && R.ip_load[h, u] <= pmin + 1e-2, 1:H), st,
-            ip.CO2_Rate[u] * el + ip.CO2_Rate_Heat[u] * ht + ip.CO2_Per_Start[u] * st,
+            ip.CO2_Rate[u] * el + ip.CO2_Rate_Heat[u] * ht + start_co2(inputs.opts, ip.CO2_Per_Start[u], c) * st,
             ip.Heat_Rate_MMBTU_per_MWh[u] * el + ip.Heat_Rate_Heat[u] * ht,          # excludes start-up fuel
             (ip.Var_Cost[u] * el + ip.Var_Cost_Heat[u] * ht) / 1e6, ip.Start_Cost[u] * c * st / 1e6))
     end

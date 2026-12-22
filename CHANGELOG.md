@@ -23,8 +23,7 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
   `R_ID`s against park IDs in the zonal balance, so parks drew from the wrong zone
   in every multi-zone island. Each park now has one zone (`ip_zones.csv`, else the
   zone with most of its existing captive capacity); `ip_zone_map.csv` lists them.
-  Also fixed in the `Zone` column of `ip_import_results.csv` and in the
-  experimental Benders code. Switch: `park_zone_map`.
+  Also fixed in the `Zone` column of `ip_import_results.csv`. Switch: `park_zone_map`.
 - **Park-to-grid connection priced** [R3.8, R3.6]. Imports are bounded by a
   connection capacity per park, costed by distance to the nearest substation
   (`hubdist`) at the island's median annualized line cost per MW-km from
@@ -37,6 +36,15 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
   heat uses less capacity than a MWh of electricity. Heat demand can be set per
   park (`ip_heat_to_power.csv`) or scaled (`heat_demand_scale`). Switch:
   `heat_boiler_efficiency` (0 = v1).
+
+- **Minimum down time enforced** (not raised by reviewers). `cDownTime` and
+  `cIPDownTime` lacked the commitment term, so they limited how often a unit stops
+  but let it restart in the next hour. Switch:
+  `enforce_min_down_time`.
+- **Start-up CO2 scaled by unit size** (not raised by reviewers). `CO2_Per_Start` is
+  tCO2 per MW started, but was counted once per start whatever the unit size, which
+  understated start-up emissions. Affects the CO2 totals and the CO2 caps, not fuel
+  cost. Switch: `start_co2_per_mw`.
 
 - **Storage could dump energy** (not raised by reviewers). Battery power capacity
   costs nothing in the inputs (`Inv_Cost_per_MWyr` = 0, fixed O&M per MW = 0) and
@@ -99,15 +107,17 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
   8,760-hour dispatch). `Dockerfile` with the pinned environment.
 - `highs_method` and `inputs_dir` config keys.
 
+### Removed
+
+- The experimental Benders decomposition (`functions/benders_decomposition.jl`).
+  No run used it, and it lacked several v2.0 corrections.
+
 ### Known limitations (not changed)
 
 - `test_case/maluku/expected_results/` predates v2.0 and must be regenerated with
   Gurobi; the exact Maluku test cannot pass until then.
-- Minimum down time is not enforced as written: `cDownTime` and `cIPDownTime` lack
-  the `- vCOMMIT` term, so they limit how often a unit stops but not how soon it
-  restarts. Dispatch mode keeps the same constraint for consistency.
-- Start-up CO2 is multiplied by starts but not by unit capacity (`CO2_Per_Start` is
-  per MW), so it is understated.
+- Minimum up and down times span one hour more than the input value (25 h for 24),
+  because the sums in the constraints include both ends.
 
 - No operating-reserve constraint [R2.5]; text should not claim shared reserves.
 - `mipgap` default stays 1%; report the achieved gap of every run.
