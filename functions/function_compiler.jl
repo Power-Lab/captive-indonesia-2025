@@ -9,7 +9,7 @@ include("input_data.jl")
 include("solver.jl")
 include("optimizer.jl")
 include("result_extraction_function.jl")
-include("benders_decomposition.jl")   # optional, experimental; not used by default
+include("dispatch.jl")                # dispatch-only mode (8760 h at given capacities)
 
 function function_compiler(
         filepath::AbstractString,

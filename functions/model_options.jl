@@ -80,6 +80,14 @@ const V2_DEFAULTS = Dict{String,Any}(
     # demand columns (selected in that order) by zone number, which moved demand between
     # zones wherever the file order is not 1..n (Jawa-Bali: 1,2,3,4,6,7,5)
     "zones_sorted"               => true,
+    # A8  minimum down time: a unit that stopped must stay off. v1 limited how often a
+    # unit stops but let it restart in the next hour (no commitment term)
+    "enforce_min_down_time"      => true,
+    # A9  start-up CO2 scaled by unit size: CO2_Per_Start is tCO2 per MW started, and
+    # v1 counted it once per start whatever the size of the unit
+    "start_co2_per_mw"           => true,
+    # LP algorithm HiGHS uses in relax_uc runs: "choose" (its default), "simplex", "ipm", "pdlp"
+    "highs_method"               => "choose",
 )
 
 const V1_OVERRIDES = Dict{String,Any}(
@@ -91,6 +99,8 @@ const V1_OVERRIDES = Dict{String,Any}(
     "storage_min_duration_h"    => 0.0,
     "existing_lines_kept"       => false,
     "zones_sorted"              => false,
+    "enforce_min_down_time"     => false,
+    "start_co2_per_mw"          => false,
 )
 
 function resolve_options(cfg::AbstractDict)
@@ -111,6 +121,9 @@ function resolve_options(cfg::AbstractDict)
     Float64(opts["heat_demand_scale"]) >= 0 || error("heat_demand_scale must be >= 0")
     return opts
 end
+
+"tCO2 per start of a unit of `size_mw`, from its per-MW start-up emissions."
+start_co2(opts, per_mw, size_mw) = opts["start_co2_per_mw"] ? per_mw * size_mw : per_mw
 
 resolve_options() = resolve_options(Dict{String,Any}())
 

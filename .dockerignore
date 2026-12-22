@@ -1,0 +1,5 @@
+.git
+results
+jobs
+**/__pycache__
+**/*.log

@@ -77,6 +77,18 @@ check("CO2 emissions (tCO2/yr)", re.CO2_Emissions[1], xe.CO2_Emissions[1], tol["
 check("Grid RE share (fraction)", re.Grid_REShare[1], xe.Grid_REShare[1], tol["re"]; relative = false)
 check("Non-served energy (fraction of demand)", sum(rn.NSE_Percent_of_Demand) / 100, sum(xn.NSE_Percent_of_Demand) / 100, tol["nse"]; relative = false)
 
+# industrial parks, when both folders have them (annual totals; same tolerance as CO2)
+park_files = [joinpath(d, "ip_validation.csv") for d in (run_dir, ref_dir)]
+if all(isfile, park_files)
+    pr, px = CSV.read.(park_files, DataFrame)
+    if nrow(pr) > 1 && nrow(px) > 1            # more than the "total" row
+        for (label, col) in (("Captive electricity (GWh/yr)", :Captive_Electricity_GWh), ("Captive heat (GWh-th/yr)", :Captive_Heat_GWh),
+                             ("Park imports from the grid (GWh/yr)", :Grid_Import_GWh))
+            check(label, pr[end, col], px[end, col], tol["co2"]; relative = true)
+        end
+    end
+end
+
 # by-technology capacity, side by side (information only)
 function cap_by_tech(d)
     g = readcsv(d, "generator_results.csv")

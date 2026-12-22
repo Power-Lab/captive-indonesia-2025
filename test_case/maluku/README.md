@@ -14,6 +14,11 @@ julia --project=. test_case/run_maluku_test.jl                # exact MILP, HiGH
 julia --project=. test_case/run_maluku_test.jl --solver gurobi  # same model, a few minutes (licence required)
 ```
 
+> `expected_results/` predates v2.0 and cannot be reproduced by the current code.
+> Regenerate it with Gurobi (last section) before relying on the exact test.
+> `config_relaxed.json` and `expected_results_relaxed/` are current: they are the
+> relaxed version that `test_case/run_fast_test.jl` solves with HiGHS.
+
 ## Files
 
 | Path | Content |

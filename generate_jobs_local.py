@@ -20,7 +20,8 @@ import yaml
 # Optional keys copied from the scenario YAML into each job's config.json. Keep in
 # sync with the keys run_model.jl reads; a key missing here is silently dropped and
 # the run solves at the model default.
-PASSTHROUGH_KEYS = ('solver', 'mipgap', 'relax_uc', 'time_limit', 'RE_limit', 'run_tag')
+PASSTHROUGH_KEYS = ('solver', 'mipgap', 'relax_uc', 'time_limit', 'RE_limit', 'run_tag',
+                    'highs_method', 'inputs_dir')
 
 
 def run_command(command, cwd, failure_message):

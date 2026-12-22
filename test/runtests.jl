@@ -50,9 +50,10 @@ const SCEN = Dict(  # (Grid, Captive, NoCoal, gridaccess)
 function run_case(path, scenario; cfg = Dict{String,Any}())
     g, c, nc, ga = SCEN[scenario]
     out = mktempdir()
-    function_compiler(path, out, 0.0, false, 0.0, false, 0.0, g, c, 59.0, nc, false, 0.0;
-                      solver = "highs", relax_uc = true, time_limit = 1800.0,
-                      opts = resolve_options(cfg), gridaccess = ga)
+    s = function_compiler(path, out, 0.0, false, 0.0, false, 0.0, g, c, 59.0, nc, false, 0.0;
+                          solver = "highs", relax_uc = true, time_limit = 1800.0,
+                          opts = resolve_options(cfg), gridaccess = ga)
+    return merge(s, (results_dir = out,))
 end
 
 case = small_case("sulawesi")
@@ -126,6 +127,112 @@ end
     @test s.GridImportInObjective == true
     @test isapprox(s.cost, value(s.model[:eCostObjective]); rtol = 1e-6)
     @test value(s.IPConnCosts) == 0
+end
+
+@testset "dispatch year" begin
+    W = [2022, 505, 168, 2527, 1516, 842, 337, 843]         # Sub_Weights of every input folder
+    cal = year_calendar(W, 168; source_week = [24, 3, 4, 45, 8, 46, 39, 5])
+    @test length(cal.row) == 8760
+    @test [length(unique(cal.slot[(cal.period .== p) .& (cal.slot .<= 52)])) for p in 1:8] == [12, 3, 1, 15, 9, 5, 2, 5]
+    @test all(1 .<= cal.row .<= 1344)
+    @test cal.row[1:168] == 169:336                          # starts with the week sampled from week 3
+    @test cal.row[8737:8760] == (5 * 168 + 1):(5 * 168 + 24) # day 365
+    cyc = year_calendar(W, 168; order = "cycle")
+    @test cyc.row[1:1344] == 1:1344 && cyc.row[1345] == 1
+    @test cyc.row[8737] == 4 * 168 + 1
+end
+
+dispatch_kw(scen) = (g = SCEN[scen]; (Grid = g[1], Captive = g[2], NoCoal = g[3], gridaccess = g[4], ImportPrice = 59.0,
+                                      scope = "system", relax_uc = true, mipgap = 0.0, log = false))
+
+@testset "dispatch reproduces the expansion model at its capacities: $(scen)" for scen in ("captive", "gridcaptive")
+    # same hours, wrapped as in the expansion model, so the operating cost must be the same
+    s = res[scen]; i = s.inputs
+    cap = read_capacities(s.results_dir, i)
+    r = dispatch_year(i, cap, collect(i.T); dispatch_kw(scen)..., window_h = HOURS, lookahead_h = 0, wrap = true)
+    t = dispatch_totals(i, cap, r)
+    w = 8760 / HOURS
+    operating = value(s.VariableCostsGrid) + value(s.VariableCostsIP) + value(s.StartCostsGrid) + value(s.StartCostsIP) +
+                value(s.NSECosts) + value(s.IPNSECosts) + value(s.IPNSEHeatCosts)
+    @test isapprox(w * (t.var_ip + t.start_ip + t.nse_cost_ip + t.var_grid + t.start_grid + t.nse_cost_grid), operating; rtol = 1e-4)
+    @test isapprox(w * (t.coal_heat_gwh + t.ip_nse_heat_gwh), 8.76 * sum(Matrix(i.ip_demandheat)) / HOURS; rtol = 1e-4)
+end
+
+@testset "rolling dispatch, integer commitment" begin
+    # ten days in two-day windows, parks only: balances and carry-over between windows
+    s = res["captive"]; i = s.inputs; ip = i.ip_generators
+    cap = read_capacities(s.results_dir, i)
+    rows = repeat(1:HOURS, 10); H = length(rows)
+    kw = merge(dispatch_kw("captive"), (scope = "captive", relax_uc = false, mipgap = 0.01))
+    R = dispatch_year(i, cap, rows; kw..., window_h = 48, lookahead_h = 24).R
+    for (j, p) in enumerate(i.IP)
+        here(U) = [u for u in U if ip.Industrial_Park[u] == p]
+        el = vec(sum(R.ip_gen[:, here(i.IP_G)]; dims = 2)) .+ R.ip_nse[:, j] .- vec(sum(R.ip_charge[:, here(i.IP_STOR)]; dims = 2))
+        ht = vec(sum(R.ip_heat[:, here(i.IP_UC)]; dims = 2)) .+ R.ip_nse_heat[:, j]
+        @test isapprox(el, Float64.(i.ip_demand[rows, j]); atol = 1e-2)
+        @test isapprox(ht, Float64.(i.ip_demandheat[rows, j]); atol = 1e-2)
+    end
+    for u in i.IP_UC
+        c = cap.IP_CAP[u]; on = R.ip_commit[:, u]; ld = R.ip_load[:, u]
+        @test all(x -> x in (0.0, 1.0), on)
+        @test all(ld .<= c .* on .+ 1e-2) && all(ld .>= ip.Min_Power_MW[u] * c .* on .- 1e-2)
+        # across window edges too: commitment follows starts and stops, ramps hold, minimum up time holds
+        @test all(on[h] == on[h-1] + R.ip_start[h, u] - R.ip_shut[h, u] for h in 2:H)
+        @test all(abs(ld[h] - ld[h-1]) <= ip.Ramp_Up_Percentage[u] * c + 1e-2 for h in 2:H if on[h] == on[h-1] == 1)
+        @test all(all(on[h:min(H, h + ip.Up_Time[u])] .== 1) for h in 1:H if R.ip_start[h, u] == 1)
+    end
+    for u in i.IP_STOR, h in 2:H
+        @test isapprox(R.ip_soc[h, u], R.ip_soc[h-1, u] + ip.Eff_Up[u] * R.ip_charge[h, u] - R.ip_gen[h, u] / ip.Eff_Down[u]; atol = 1e-2)
+    end
+end
+
+@testset "minimum down time (A8) and start-up CO2 (A9)" begin
+    # expansion model: a unit cannot be on within its down time of a stop
+    s = res["captive"]; i = s.inputs; m = s.model; ip = i.ip_generators
+    for g in i.IP_UC, t in i.T
+        stops = sum(value(m[:vIP_SHUT][tt, g]) for tt in intersect(i.T, (t - ip.Down_Time[g]):t))
+        @test value(m[:vIP_COMMIT][t, g]) + stops <= value(s.IP_CAP[g]) / ip.Existing_Cap_MW[g] + 1e-5
+    end
+    g = first(i.IP_UC); t = first(i.T)
+    off = Dict{String,Any}("start_co2_per_mw" => false)
+    per_mw = i.sample_weight[1] * ip.CO2_Per_Start[g]
+    @test per_mw > 0
+    @test coefficient(s.CO2EmissionsIP, m[:vIP_START][t, g]) ≈ per_mw * ip.Existing_Cap_MW[g]
+    @test start_co2(resolve_options(off), 2.0, 300.0) == 2.0
+    v1 = resolve_options(Dict("model_version" => "v1"))
+    @test !v1["enforce_min_down_time"] && !v1["start_co2_per_mw"]
+
+    # dispatch: demand of one park vanishes for four hours, so its unit must stop.
+    # Without the correction it restarts at once; with it, it stays off, also when
+    # the stop and the restart fall in different windows
+    c = ip.Existing_Cap_MW[g]; j = findfirst(==(ip.Industrial_Park[g]), i.IP)
+    H = 72
+    el = DataFrame(zeros(H, length(i.IP)), names(i.ip_demand)); ht = copy(el)
+    el[!, j] = [30 < h <= 34 ? 0.0 : 0.3 * c for h in 1:H]
+    only_g = (CAP = Dict(x => 0.0 for x in i.G), E_CAP = Dict(x => 0.0 for x in i.STOR), T_CAP = Dict(l => 0.0 for l in i.L),
+              IP_CAP = Dict(x => x == g ? c : 0.0 for x in i.IP_G), IP_E_CAP = Dict(x => 0.0 for x in i.IP_STOR), IP_CONN = nothing)
+    function hours_off(strict, window)
+        o = copy(i.opts); o["enforce_min_down_time"] = strict
+        inp = merge(i, (opts = o, ip_demand = el, ip_demandheat = ht, ip_variability = repeat(i.ip_variability, 3),
+                         demand = repeat(i.demand, 3), variability = repeat(i.variability, 3)))
+        R = dispatch_year(inp, only_g, collect(1:H); dispatch_kw("captive")..., scope = "captive", relax_uc = false,
+                          mipgap = 0.001, window_h = window, lookahead_h = window == H ? 0 : 24).R
+        stop = findfirst(==(1.0), R.ip_shut[:, g])
+        again = findnext(==(1.0), R.ip_start[:, g], stop)
+        return again === nothing ? H : again - stop
+    end
+    @test hours_off(false, H) < ip.Down_Time[g]
+    @test hours_off(true, H) >= ip.Down_Time[g]
+    @test hours_off(true, 24) >= ip.Down_Time[g]
+end
+
+@testset "gridaccess dispatch runs" begin
+    s = res["gridaccess"]; i = s.inputs
+    cap = read_capacities(s.results_dir, i)
+    r = dispatch_year(i, cap, repeat(1:HOURS, 2); dispatch_kw("gridaccess")..., window_h = 24, lookahead_h = 24)
+    for (j, p) in enumerate(i.IP)
+        @test maximum(r.R.ip_import[:, j]) <= (cap.IP_CONN[p]) + 1e-3
+    end
 end
 
 println("connection basis: ", res["gridcaptive"].inputs.conn_basis)
