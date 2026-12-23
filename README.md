@@ -14,7 +14,7 @@ The model is written in **Julia** with [JuMP](https://jump.dev/) and runs end-to
 | Set | Where it runs | Solver |
 |-----|---------------|--------|
 | **Fast test**: small captive case, its 8,760-hour dispatch, and Maluku with unit commitment relaxed | laptop, about 11 minutes | HiGHS, no licence |
-| **Exact Maluku 2030** (`base`, `reference`): 214k binaries, 0.8M constraints | laptop, minutes with Gurobi, hours with HiGHS | Gurobi or HiGHS |
+| **Exact Maluku 2030** (`base`, `reference`): 214k binaries, 0.8M constraints | laptop, about 20 minutes with Gurobi, hours with HiGHS | Gurobi or HiGHS |
 | **Full study**: 8 islands × 6 scenarios × 2 cases, 96 jobs per year for 2030 and 2035 | HPC cluster, hours to days per large island | Gurobi |
 
 All inputs and the scenario files that define the study are in this repository; see [Batch runs](#batch-runs) for the full study. Its outputs are not archived here.
@@ -47,18 +47,18 @@ Unit commitment is relaxed, so these are linear programs that check the code run
 ### Exact Maluku test
 
 ```bash
-julia --project=. test_case/run_maluku_test.jl --solver gurobi   # a few minutes, licence needed
+julia --project=. test_case/run_maluku_test.jl --solver gurobi   # about 20 minutes, licence needed
 julia --project=. test_case/run_maluku_test.jl                   # HiGHS: root relaxation unfinished after 75 minutes
 ```
 
 | Metric | Reference plan (Gurobi, 1 % MIP gap) | Tolerance |
 |--------|------:|------|
-| Total system cost (million USD/yr) | 48.5 | 2 % relative |
-| CO₂ emissions (tCO₂/yr) | 850,342 | 5 % relative |
-| Grid renewable share | 2.6 % | 3 percentage points |
-| Non-served energy (share of demand) | 0.34 % | 0.1 percentage points |
+| Total system cost (million USD/yr) | 33.44 | 2 % relative |
+| CO₂ emissions (tCO₂/yr) | 658,692 | 5 % relative |
+| Grid renewable share | 7.9 % | 3 percentage points |
+| Non-served energy (share of demand) | 0.02 % | 0.1 percentage points |
 
-The reference plan was solved before v2.0. The cost above is that plan re-costed with v2.0 capital annualisation; the stored file `test_case/maluku/expected_results/cost_results.csv` still has the original 88.01. Until the reference is solved again with v2.0, this test reports a failure on cost, and the v2.0 optimum may differ from the plan above.
+The reference outputs in `test_case/maluku/expected_results/` were solved with v2.0 on Gurobi 13.0 and reached a 0.63 % gap in 1,168 s on an Apple Silicon laptop. A different solver or machine can stop at another plan within the 1 % gap, so the test compares headline metrics with the tolerances above.
 
 ---
 
@@ -272,7 +272,7 @@ Overnight capital costs in the inputs are annualised with a capital recovery fac
 |---------|-----|
 | Package errors on first run, or a warning that the manifest was resolved for a different Julia version | Run `julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'`, then `julia bootstrap.jl` again. |
 | `Solver "gurobi" could not start a working optimizer session` | No usable Gurobi licence; use the default `highs` or set `GRB_LICENSE_FILE`. |
-| A HiGHS run seems stuck at the root node | The exact MILP spends most of its time there; for Maluku the root relaxation alone can take over an hour on HiGHS, larger islands far longer. For a quick check use `test_case/run_fast_test.jl`. Gurobi solves the same model in minutes; `time_limit` bounds a HiGHS run. |
+| A HiGHS run seems stuck at the root node | The exact MILP spends most of its time there; for Maluku the root relaxation alone can take over an hour on HiGHS, larger islands far longer. For a quick check use `test_case/run_fast_test.jl`. Gurobi solves the same model in about 20 minutes; `time_limit` bounds a HiGHS run. |
 
 ---
 

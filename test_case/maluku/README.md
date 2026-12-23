@@ -4,20 +4,18 @@ The smallest job in the study: Maluku island, planning year 2030, `base`
 scenario (no grid imports or on-site investment for industrial parks) and the
 `reference` case (no CO₂ cap or renewable-share floor). It uses only the four
 core input files in `data_indonesia/2030/maluku/` and is the one job that solves
-on a laptop in minutes.
+on a laptop with Gurobi (about 20 minutes).
 
 Run it from the repository root:
 
 ```bash
 julia bootstrap.jl                                            # once
 julia --project=. test_case/run_maluku_test.jl                # exact MILP, HiGHS (no licence; hours, see below)
-julia --project=. test_case/run_maluku_test.jl --solver gurobi  # same model, a few minutes (licence required)
+julia --project=. test_case/run_maluku_test.jl --solver gurobi  # same model, about 20 minutes (licence required)
 ```
 
-> `expected_results/` predates v2.0 and cannot be reproduced by the current code.
-> Regenerate it with Gurobi (last section) before relying on the exact test.
-> `config_relaxed.json` and `expected_results_relaxed/` are current: they are the
-> relaxed version that `test_case/run_fast_test.jl` solves with HiGHS.
+`config_relaxed.json` and `expected_results_relaxed/` are the relaxed version that
+`test_case/run_fast_test.jl` solves with HiGHS.
 
 ## Files
 
@@ -36,27 +34,26 @@ headline metrics with tolerances (see `scripts/compare_results.jl`).
 
 | Metric | `expected_results/` (Gurobi 13.0, exact) |
 |--------|------:|
-| Total system cost (million USD/yr) | 88.01 |
-| CO₂ emissions (tCO₂/yr) | 850,342 |
-| Grid renewable share | 2.6 % |
-| Non-served energy (share of demand) | 0.34 % |
-| Achieved MIP gap | 0.82 % |
-| Solver time | 183 s |
+| Total system cost (million USD/yr) | 33.44 |
+| CO₂ emissions (tCO₂/yr) | 658,692 |
+| Grid renewable share | 7.9 % |
+| Non-served energy (share of demand) | 0.02 % |
+| Achieved MIP gap | 0.63 % |
+| Solver time | 1,168 s |
 
 HiGHS 1.15 solves the same model without a licence but far more slowly: on the
 reference laptop its root relaxation had not finished after 75 minutes. Use
 `time_limit` in `config.json` to bound such a run; the incumbent and achieved
 gap are written to `run_info.json` and compared like any other result.
 
-In the reference plan all existing diesel, gas and coal units are kept and the
-model adds a 50 MW diesel candidate, the 5 MW `plts_namlea` solar plant and a
-small battery (3 MW, 2 MWh); about 0.3 % of demand is left unserved in the
-price-responsive segments. Two features of the Maluku inputs are worth knowing
-when reading these numbers: the `plts_namlea` column in
-`generators_variability.csv` is a constant 1.0 (so that plant runs as firm
-capacity), and `battery_candidate` has a zero cost per MW of power capacity
-(its cost is per MWh), so `Total_MW` for it is not by itself an investment
-signal.
+In the reference plan all existing diesel and coal units are kept, and 50 MW of the
+70 MW of existing gas is retired. The model adds two 50 MW diesel candidates, the
+10 MW `pltbio_saumlaki_2` biomass plant, the 5 MW `plts_namlea` solar plant and a
+5.5 MWh battery; about 0.02 % of demand is left unserved in the price-responsive
+segments. Two features of the Maluku inputs are worth knowing when reading these
+numbers: the `plts_namlea` column in `generators_variability.csv` is a constant 1.0
+(so that plant runs as firm capacity), and biomass plants have a heat rate of 0 (so
+their fuel is free).
 
 ## Regenerating the reference outputs
 

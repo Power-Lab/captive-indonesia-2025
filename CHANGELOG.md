@@ -114,8 +114,6 @@ switch (`functions/model_options.jl`), so its effect can be reported one at a ti
 
 ### Known limitations (not changed)
 
-- `test_case/maluku/expected_results/` predates v2.0 and must be regenerated with
-  Gurobi; the exact Maluku test cannot pass until then.
 - Minimum up and down times span one hour more than the input value (25 h for 24),
   because the sums in the constraints include both ends.
 

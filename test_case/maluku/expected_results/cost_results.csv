@@ -1,2 +1,2 @@
-Total_Costs,Fixed_Costs_Generation,Fixed_Costs_Transmission,Fixed_Costs_Storage,Fixed_Costs_IP,Fixed_Costs_IP_Storage,Variable_Costs_Grid,Variable_Costs_IP,NSE_Costs,IPNSECosts,IPNSEHeatCosts,Grid_Import_Costs,StartCostsGrid,StartCostsIP
-88.01218553646171,47.7654,0.0,1.2283117532608692,0.0,0.0,34.2171137314213,0.0,4.349814087499393,0.0,0.0,0.0,0.4515459642857143,0.0
+Total_Costs,Fixed_Costs_Generation,Fixed_Costs_Transmission,Fixed_Costs_Storage,Fixed_Costs_IP,Fixed_Costs_IP_Storage,Variable_Costs_Grid,Variable_Costs_IP,NSE_Costs,IPNSECosts,IPNSEHeatCosts,Grid_Import_Costs,Grid_Import_In_Total,Connection_Costs_IP,Pipeline_Capex_IP,StartCostsGrid,StartCostsIP
+33.44182758642423,14.793831065943378,0.0,0.37785367504279643,0.0,0.0,17.833595225390003,0.0,0.0744814771904749,0.0,0.0,0.0,false,0.0,0.0,0.36206614285714284,0.0
