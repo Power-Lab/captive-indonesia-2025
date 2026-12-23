@@ -4,14 +4,14 @@ The smallest job in the study: Maluku island, planning year 2030, `base`
 scenario (no grid imports or on-site investment for industrial parks) and the
 `reference` case (no CO₂ cap or renewable-share floor). It uses only the four
 core input files in `data_indonesia/2030/maluku/` and is the one job that solves
-on a laptop with Gurobi (about 20 minutes).
+on a laptop with Gurobi (20 to 25 minutes).
 
 Run it from the repository root:
 
 ```bash
 julia bootstrap.jl                                            # once
 julia --project=. test_case/run_maluku_test.jl                # exact MILP, HiGHS (no licence; hours, see below)
-julia --project=. test_case/run_maluku_test.jl --solver gurobi  # same model, about 20 minutes (licence required)
+julia --project=. test_case/run_maluku_test.jl --solver gurobi  # same model, 20 to 25 minutes (licence required)
 ```
 
 `config_relaxed.json` and `expected_results_relaxed/` are the relaxed version that

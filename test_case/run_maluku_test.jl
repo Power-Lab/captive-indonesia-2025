@@ -5,7 +5,7 @@
 # this folder.
 #
 #   julia --project=. test_case/run_maluku_test.jl                  # exact MILP on HiGHS (see README for the runtime)
-#   julia --project=. test_case/run_maluku_test.jl --solver gurobi  # exact MILP on Gurobi (about 20 minutes, licence needed)
+#   julia --project=. test_case/run_maluku_test.jl --solver gurobi  # exact MILP on Gurobi (20 to 25 minutes, licence needed)
 #
 # Both modes solve the published model (exact unit commitment, 1 % MIP gap) and
 # compare against expected_results/ (produced with Gurobi). Results land in
@@ -59,7 +59,7 @@ banner(s) = (println(); println("#" ^ 78); println("# ", s); println("#" ^ 78); 
 
 banner("1/3  Solving Maluku 2030 base/reference  (mode: $(mode), solver: $(solver))")
 solver == "highs" &&
-    println("Note: the exact MILP (~214k binaries) takes a while on HiGHS (see the README for the measured runtime); --solver gurobi solves it in about 20 minutes.")
+    println("Note: the exact MILP (~214k binaries) takes a while on HiGHS (see the README for the measured runtime); --solver gurobi solves it in 20 to 25 minutes.")
 # run() streams the child's output (success() would hide it); ignorestatus keeps a
 # failing step from ending this script with a stack trace instead of a verdict.
 step_ok(cmd) = run(ignorestatus(cmd)).exitcode == 0

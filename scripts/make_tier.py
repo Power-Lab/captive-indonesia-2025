@@ -1,6 +1,6 @@
 """Write full-year 2035 input folders with the captive fleet scaled to a target size.
 
-Same rule as scripts/smoke_suite.jl (tier_gw): every park's existing captive capacity
+Every park's existing captive capacity
 (Existing_Cap_MW, Existing_Cap_MWh in ip_generators.csv) and its electricity and heat demand
 (demand_ip* columns of ip_demand.csv and ip_demandheat.csv) are multiplied by
 tier_gw / (captive coal in all 2035 island folders). Grid inputs and time series are copied

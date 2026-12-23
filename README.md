@@ -14,7 +14,7 @@ The model is written in **Julia** with [JuMP](https://jump.dev/) and runs end-to
 | Set | Where it runs | Solver |
 |-----|---------------|--------|
 | **Fast test**: small captive case, its 8,760-hour dispatch, and Maluku with unit commitment relaxed | laptop, about 11 minutes | HiGHS, no licence |
-| **Exact Maluku 2030** (`base`, `reference`): 214k binaries, 0.8M constraints | laptop, about 20 minutes with Gurobi, hours with HiGHS | Gurobi or HiGHS |
+| **Exact Maluku 2030** (`base`, `reference`): 214k binaries, 0.8M constraints | laptop, 20 to 25 minutes with Gurobi, hours with HiGHS | Gurobi or HiGHS |
 | **Full study**: 8 islands × 6 scenarios × 2 cases, 96 jobs per year for 2030 and 2035 | HPC cluster, hours to days per large island | Gurobi |
 
 All inputs and the scenario files that define the study are in this repository; see [Batch runs](#batch-runs) for the full study. Its outputs are not archived here.
@@ -47,7 +47,7 @@ Unit commitment is relaxed, so these are linear programs that check the code run
 ### Exact Maluku test
 
 ```bash
-julia --project=. test_case/run_maluku_test.jl --solver gurobi   # about 20 minutes, licence needed
+julia --project=. test_case/run_maluku_test.jl --solver gurobi   # 20 to 25 minutes, licence needed
 julia --project=. test_case/run_maluku_test.jl                   # HiGHS: root relaxation unfinished after 75 minutes
 ```
 
@@ -207,7 +207,7 @@ The `clean` flag is `reference` (no policy constraints), `clean` (grid CO₂ emi
 
 ### Model version and corrections (v2.0)
 
-Version 2.0 corrects the v1 formulation used in the first submission (see `CHANGELOG.md`). Every correction has a config switch in `functions/model_options.jl`, so its effect can be measured one at a time. `"model_version": "v1"` in a config switches them all off and reproduces the v1 formulation; any key set next to it overrides that. The main keys:
+Version 2.0 corrects the v1 formulation used in the first submission. Every correction has a config switch in `functions/model_options.jl`, so its effect can be measured one at a time. `"model_version": "v1"` in a config switches them all off and reproduces the v1 formulation; any key set next to it overrides that. The main keys:
 
 | Key | Default | What it does |
 |-----|---------|--------------|
@@ -223,8 +223,6 @@ Version 2.0 corrects the v1 formulation used in the first submission (see `CHANG
 | `start_co2_per_mw` | true | Start-up CO₂ scales with unit size. v1 counted the per-MW value once per start whatever the size |
 | `ip_battery_max_mwh` | 208 | Cap on new battery energy per park (hard-coded in v1) |
 | `tariff_usd_per_mwh` | scenario's | Tariff parks pay PLN |
-
-Tests: `julia --project=. test/runtests.jl` solves a one-day Sulawesi case as an LP and checks the corrections and the dispatch mode, including that dispatch reproduces the expansion model's operating cost at its capacities.
 
 Scenarios with captive generation need the `ip_*.csv` inputs for the island; `maluku` has none, so its captive scenarios run with an empty industrial-park layer.
 
@@ -272,7 +270,7 @@ Overnight capital costs in the inputs are annualised with a capital recovery fac
 |---------|-----|
 | Package errors on first run, or a warning that the manifest was resolved for a different Julia version | Run `julia --project=. -e 'using Pkg; Pkg.resolve(); Pkg.instantiate()'`, then `julia bootstrap.jl` again. |
 | `Solver "gurobi" could not start a working optimizer session` | No usable Gurobi licence; use the default `highs` or set `GRB_LICENSE_FILE`. |
-| A HiGHS run seems stuck at the root node | The exact MILP spends most of its time there; for Maluku the root relaxation alone can take over an hour on HiGHS, larger islands far longer. For a quick check use `test_case/run_fast_test.jl`. Gurobi solves the same model in about 20 minutes; `time_limit` bounds a HiGHS run. |
+| A HiGHS run seems stuck at the root node | The exact MILP spends most of its time there; for Maluku the root relaxation alone can take over an hour on HiGHS, larger islands far longer. For a quick check use `test_case/run_fast_test.jl`. Gurobi solves the same model in 20 to 25 minutes; `time_limit` bounds a HiGHS run. |
 
 ---
 
